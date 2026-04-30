@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from math import sin
+from math import cos, sin
 
 
 SUPPORTED_PAIRS = ("EURUSD", "GBPUSD", "USDJPY", "USDCHF", "XAUUSD", "GBPJPY")
@@ -24,6 +24,23 @@ _BASE_PRICES = {
     "USDCHF": 0.9100,
     "XAUUSD": 2325.00,
     "GBPJPY": 196.30,
+}
+
+_PAIR_REGIMES = {
+    "EURUSD": {"trend": -0.000130, "volatility": 0.00055, "cycle": 0.00012},
+    "GBPUSD": {"trend": 0.000040, "volatility": 0.00050, "cycle": 0.00016},
+    "USDJPY": {"trend": 0.000115, "volatility": 0.00062, "cycle": 0.00015},
+    "USDCHF": {"trend": 0.000000, "volatility": 0.00012, "cycle": 0.000045},
+    "XAUUSD": {"trend": -0.000180, "volatility": 0.00135, "cycle": 0.00025},
+    "GBPJPY": {"trend": 0.000100, "volatility": 0.00105, "cycle": 0.00035},
+}
+
+_TIMEFRAME_BEHAVIOR = {
+    "5m": {"trend_scale": 0.55, "volatility_scale": 0.70},
+    "15m": {"trend_scale": 0.75, "volatility_scale": 0.85},
+    "1h": {"trend_scale": 1.00, "volatility_scale": 1.00},
+    "4h": {"trend_scale": 1.35, "volatility_scale": 1.20},
+    "1d": {"trend_scale": 1.75, "volatility_scale": 1.45},
 }
 
 
@@ -73,6 +90,8 @@ def _validate_limit(limit: int) -> None:
 def _generate_candles(pair: str, timeframe: str) -> list[dict[str, str | float]]:
     delta = _TIMEFRAME_DELTAS[timeframe]
     base_price = _BASE_PRICES[pair]
+    regime = _PAIR_REGIMES[pair]
+    timeframe_profile = _TIMEFRAME_BEHAVIOR[timeframe]
     precision = 2 if pair == "XAUUSD" else 3 if pair.endswith("JPY") else 5
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -81,13 +100,16 @@ def _generate_candles(pair: str, timeframe: str) -> list[dict[str, str | float]]
 
     for index in range(MIN_CANDLES_PER_SERIES):
         timestamp = start + (delta * index)
-        drift = sin(index / 12) * base_price * 0.0008
-        pulse = sin(index / 5) * base_price * 0.00035
+        centered_index = index - (MIN_CANDLES_PER_SERIES / 2)
+        trend = centered_index * base_price * regime["trend"] * timeframe_profile["trend_scale"]
+        wave = sin(index / 10) * base_price * regime["cycle"]
+        pulse = cos(index / 4.5) * base_price * regime["volatility"] * timeframe_profile["volatility_scale"] * 0.35
+        micro_swing = sin(index / 2.8 + len(pair)) * base_price * regime["volatility"] * timeframe_profile["volatility_scale"] * 0.18
         candle_open = previous_close
-        candle_close = base_price + drift + pulse + (index * base_price * 0.000002)
-        spread = abs(candle_close - candle_open) + (base_price * 0.0005)
-        candle_high = max(candle_open, candle_close) + spread
-        candle_low = min(candle_open, candle_close) - spread
+        candle_close = base_price + trend + wave + pulse + micro_swing
+        wick = base_price * regime["volatility"] * timeframe_profile["volatility_scale"] * (0.35 + abs(sin(index / 7)) * 0.35)
+        candle_high = max(candle_open, candle_close) + wick
+        candle_low = min(candle_open, candle_close) - wick
 
         candle = {
             "timestamp": timestamp.isoformat(),

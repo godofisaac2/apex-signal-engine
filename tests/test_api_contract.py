@@ -21,7 +21,7 @@ def test_main_api_endpoints_return_frontend_ready_payloads() -> None:
         "/api/v1/candles/EURUSD?timeframe=1h&limit=5": {"pair", "timeframe", "candles"},
         "/api/v1/indicators/EURUSD?timeframe=1h": {"pair", "timeframe", "latest_close", "macd"},
         "/api/v1/technical-summary/EURUSD?timeframe=1h": {"pair", "overall_summary", "reasons"},
-        "/api/v1/technical-summary/EURUSD/multi-timeframe": {"pair", "timeframes"},
+        "/api/v1/technical-summary/EURUSD/multi-timeframe": {"pair", "rows", "multi_timeframe_bias"},
         "/api/v1/signals": {"count", "signals"},
         "/api/v1/scanner?timeframe=1h": {"count", "opportunities"},
     }

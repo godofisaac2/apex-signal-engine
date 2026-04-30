@@ -13,7 +13,7 @@ client = TestClient(app)
 def _signal(
     pair: str,
     direction: str,
-    confidence: float,
+    confidence: int,
     signal_strength: str = "BUY",
     status: str = "WATCHLIST",
     risk_reward: Optional[float] = 2.0,
@@ -32,13 +32,13 @@ def _signal(
 def test_scanner_ranks_opportunities_by_confidence() -> None:
     result = scan_market(
         signals=[
-            _signal("EURUSD", DIRECTION_BUY, 0.65),
-            _signal("GBPUSD", DIRECTION_SELL, 0.85),
-            _signal("USDJPY", DIRECTION_NEUTRAL, 0.50, signal_strength="NEUTRAL", status="NO_TRADE"),
+            _signal("EURUSD", DIRECTION_BUY, 65),
+            _signal("GBPUSD", DIRECTION_SELL, 85),
+            _signal("USDJPY", DIRECTION_NEUTRAL, 50, signal_strength="NEUTRAL", status="NO_TRADE"),
         ]
     )
 
-    assert [item["pair"] for item in result["opportunities"]] == ["GBPUSD", "EURUSD", "USDJPY"]
+    assert [item["pair"] for item in result["opportunities"]] == ["GBPUSD", "EURUSD"]
     assert result["opportunities"][0]["risk_level"] == "LOW"
 
 
@@ -46,8 +46,8 @@ def test_scanner_filters_by_direction() -> None:
     result = scan_market(
         direction=DIRECTION_BUY,
         signals=[
-            _signal("EURUSD", DIRECTION_BUY, 0.65),
-            _signal("GBPUSD", DIRECTION_SELL, 0.85),
+            _signal("EURUSD", DIRECTION_BUY, 65),
+            _signal("GBPUSD", DIRECTION_SELL, 85),
         ],
     )
 
@@ -59,8 +59,8 @@ def test_scanner_filters_by_min_confidence_percentage() -> None:
     result = scan_market(
         min_confidence=70,
         signals=[
-            _signal("EURUSD", DIRECTION_BUY, 0.65),
-            _signal("GBPUSD", DIRECTION_SELL, 0.85),
+            _signal("EURUSD", DIRECTION_BUY, 65),
+            _signal("GBPUSD", DIRECTION_SELL, 85),
         ],
     )
 
@@ -94,7 +94,20 @@ def test_scanner_endpoint_applies_filters() -> None:
 
     assert response.status_code == 200
     assert all(item["direction"] == DIRECTION_BUY for item in payload["opportunities"])
-    assert all(item["confidence"] >= 0.60 for item in payload["opportunities"])
+    assert all(item["confidence"] >= 60 for item in payload["opportunities"])
+
+
+def test_scanner_endpoint_returns_integer_confidence_and_ranked_results() -> None:
+    response = client.get("/api/v1/scanner?timeframe=1h&min_confidence=50")
+    payload = response.json()
+
+    assert response.status_code == 200
+    assert payload["opportunities"]
+    confidences = [item["confidence"] for item in payload["opportunities"]]
+    assert confidences == sorted(confidences, reverse=True)
+    assert all(isinstance(confidence, int) for confidence in confidences)
+    assert all(0 <= confidence <= 100 for confidence in confidences)
+    assert any(item["status"] in {"ACTIVE", "WATCHLIST"} for item in payload["opportunities"])
 
 
 def test_scanner_rejects_invalid_direction() -> None:

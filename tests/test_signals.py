@@ -11,6 +11,7 @@ from app.services.signal_service import (
     build_signal,
 )
 from app.services.technical_summary_service import SUMMARY_NEUTRAL, SUMMARY_STRONG_BUY, SUMMARY_STRONG_SELL
+from app.services.market_data_service import SUPPORTED_PAIRS
 
 
 client = TestClient(app)
@@ -59,6 +60,10 @@ def test_buy_signal_structure_and_risk_reward_calculation() -> None:
         "reasons",
         "invalidation",
         "status",
+        "scoring_breakdown",
+        "quality_grade",
+        "publish_eligible",
+        "warnings",
     }
     assert signal["direction"] == DIRECTION_BUY
     assert signal["status"] == STATUS_ACTIVE
@@ -66,7 +71,20 @@ def test_buy_signal_structure_and_risk_reward_calculation() -> None:
     assert signal["stop_loss"] == 97.0
     assert signal["take_profit_1"] == 103.0
     assert signal["take_profit_2"] == 106.0
-    assert signal["risk_reward"] == 2.0
+    assert signal["risk_reward"] == "1:2.0"
+    assert signal["confidence"] == 85
+    assert signal["quality_grade"] == "A"
+    assert signal["publish_eligible"] is True
+    assert signal["warnings"]
+    assert set(signal["scoring_breakdown"]) == {
+        "trend_score",
+        "moving_average_score",
+        "indicator_score",
+        "momentum_score",
+        "volatility_quality_score",
+        "risk_reward_score",
+        "combined_score",
+    }
 
 
 def test_sell_signal_risk_reward_calculation() -> None:
@@ -83,7 +101,7 @@ def test_sell_signal_risk_reward_calculation() -> None:
     assert signal["stop_loss"] == 103.0
     assert signal["take_profit_1"] == 97.0
     assert signal["take_profit_2"] == 94.0
-    assert signal["risk_reward"] == 2.0
+    assert signal["risk_reward"] == "1:2.0"
 
 
 def test_neutral_signal_is_not_active_trade() -> None:
@@ -101,6 +119,8 @@ def test_neutral_signal_is_not_active_trade() -> None:
     assert signal["take_profit_1"] is None
     assert signal["take_profit_2"] is None
     assert signal["risk_reward"] is None
+    assert signal["publish_eligible"] is False
+    assert "No trade recommended due to neutral confluence." in signal["warnings"]
 
 
 def test_signals_endpoint_returns_signal_collection() -> None:
@@ -112,6 +132,30 @@ def test_signals_endpoint_returns_signal_collection() -> None:
     assert payload["signals"]
     assert payload["signals"][0]["direction"] in {DIRECTION_BUY, DIRECTION_SELL, DIRECTION_NEUTRAL}
     assert payload["signals"][0]["status"] in {STATUS_ACTIVE, STATUS_WATCHLIST, STATUS_NO_TRADE}
+    assert isinstance(payload["signals"][0]["confidence"], int)
+    assert 0 <= payload["signals"][0]["confidence"] <= 100
+    for field in ("scoring_breakdown", "quality_grade", "publish_eligible", "warnings"):
+        assert field in payload["signals"][0]
+
+
+def test_calibrated_mock_data_produces_actionable_and_neutral_signals() -> None:
+    payload = client.get("/api/v1/signals").json()
+    one_hour = [signal for signal in payload["signals"] if signal["timeframe"] == "1h"]
+
+    assert {signal["pair"] for signal in one_hour} == set(SUPPORTED_PAIRS)
+    assert any(signal["status"] in {STATUS_ACTIVE, STATUS_WATCHLIST} for signal in one_hour)
+    assert any(signal["pair"] == "USDCHF" and signal["status"] == STATUS_NO_TRADE for signal in one_hour)
+
+
+def test_publish_eligibility_is_reserved_for_high_quality_active_signals() -> None:
+    payload = client.get("/api/v1/signals").json()
+    signals = payload["signals"]
+
+    eligible = [signal for signal in signals if signal["publish_eligible"]]
+    assert eligible
+    assert all(signal["status"] == STATUS_ACTIVE for signal in eligible)
+    assert all(signal["confidence"] >= 75 for signal in eligible)
+    assert all(signal["signal_strength"] in {"STRONG_BUY", "STRONG_SELL"} for signal in eligible)
 
 
 def test_signal_lookup_endpoint_returns_signal_by_id() -> None:

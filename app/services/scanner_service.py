@@ -58,8 +58,10 @@ def _scanner_item(signal: dict[str, Any]) -> dict[str, Any]:
 def _matches_filters(
     signal: dict[str, Any],
     direction: str | None,
-    min_confidence: float | None,
+    min_confidence: int | None,
 ) -> bool:
+    if signal["status"] == "NO_TRADE":
+        return False
     if direction is not None and signal["direction"] != direction:
         return False
     if min_confidence is not None and signal["confidence"] < min_confidence:
@@ -78,12 +80,12 @@ def _validate_direction(direction: str | None) -> str | None:
     return normalized_direction
 
 
-def _validate_min_confidence(min_confidence: int | None) -> float | None:
+def _validate_min_confidence(min_confidence: int | None) -> int | None:
     if min_confidence is None:
         return None
     if min_confidence < 0 or min_confidence > 100:
         raise ScannerValidationError("min_confidence must be an integer between 0 and 100.")
-    return min_confidence / 100
+    return min_confidence
 
 
 def _risk_level(signal: dict[str, Any]) -> str:
@@ -91,8 +93,25 @@ def _risk_level(signal: dict[str, Any]) -> str:
         return "HIGH"
     if signal["risk_reward"] is None:
         return "HIGH"
-    if signal["risk_reward"] >= 2 and signal["confidence"] >= 0.8:
+    risk_reward = _risk_reward_number(signal["risk_reward"])
+    if risk_reward >= 2 and signal["confidence"] >= 80:
         return "LOW"
-    if signal["risk_reward"] >= 1.5 and signal["confidence"] >= 0.6:
+    if risk_reward >= 1.5 and signal["confidence"] >= 60:
         return "MEDIUM"
     return "HIGH"
+
+
+def _risk_reward_number(risk_reward: str | float | int | None) -> float:
+    if risk_reward is None:
+        return 0.0
+    if isinstance(risk_reward, (int, float)):
+        return float(risk_reward)
+    if isinstance(risk_reward, str) and ":" in risk_reward:
+        try:
+            return float(risk_reward.split(":", 1)[1])
+        except ValueError:
+            return 0.0
+    try:
+        return float(risk_reward)
+    except (TypeError, ValueError):
+        return 0.0

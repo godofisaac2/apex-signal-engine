@@ -97,12 +97,12 @@ def test_strong_sell_classification_thresholds() -> None:
     assert summary["overall_summary"] == SUMMARY_STRONG_SELL
 
 
-def test_rsi_extremes_classify_as_contrarian_signals() -> None:
+def test_isolated_rsi_extremes_do_not_override_other_neutral_components() -> None:
     oversold = classify_technical_summary(_indicator_snapshot(rsi=25))
     overbought = classify_technical_summary(_indicator_snapshot(rsi=75))
 
-    assert oversold["indicator_summary"] == SUMMARY_BUY
-    assert overbought["indicator_summary"] == SUMMARY_SELL
+    assert oversold["indicator_summary"] == SUMMARY_NEUTRAL
+    assert overbought["indicator_summary"] == SUMMARY_NEUTRAL
 
 
 def test_technical_summary_endpoint_returns_reasons() -> None:
@@ -119,6 +119,17 @@ def test_technical_summary_endpoint_returns_reasons() -> None:
         SUMMARY_SELL,
         SUMMARY_STRONG_SELL,
     }
+    assert isinstance(payload["confidence"], int)
+    assert 0 <= payload["confidence"] <= 100
+    assert isinstance(payload["score"], int)
+    assert set(payload["scoring_breakdown"]) == {
+        "trend_score",
+        "moving_average_score",
+        "indicator_score",
+        "momentum_score",
+        "volatility_quality_score",
+        "combined_score",
+    }
     assert payload["reasons"]["moving_average"]
     assert payload["reasons"]["indicators"]
     assert payload["reasons"]["overall"]
@@ -130,4 +141,15 @@ def test_multi_timeframe_summary_endpoint_returns_all_timeframes() -> None:
 
     assert response.status_code == 200
     assert payload["pair"] == "EURUSD"
-    assert set(payload["timeframes"].keys()) == set(SUPPORTED_TIMEFRAMES)
+    assert {row["timeframe"] for row in payload["rows"]} == set(SUPPORTED_TIMEFRAMES)
+    assert payload["multi_timeframe_bias"] in {"Bullish", "Bearish", "Neutral", "Mixed"}
+    assert "timeframes" not in payload
+    for row in payload["rows"]:
+        assert set(row.keys()) == {
+            "timeframe",
+            "overall_summary",
+            "moving_average_summary",
+            "indicator_summary",
+            "score",
+        }
+        assert isinstance(row["score"], int)

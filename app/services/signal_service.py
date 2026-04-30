@@ -50,8 +50,9 @@ def get_signal_by_id(signal_id: str) -> dict[str, Any]:
 
 def get_signal(pair: str, timeframe: str) -> dict[str, Any]:
     candles = get_candles(pair=pair, timeframe=timeframe, limit=MIN_CANDLES_PER_SERIES)
-    indicators = calculate_indicators(pd.DataFrame(candles))
+    indicators = calculate_indicators(pd.DataFrame(candles), include_dataframe=True)
     technical_summary = classify_technical_summary(indicators)
+    indicators.pop("dataframe", None)
 
     return build_signal(
         pair=pair.upper(),
@@ -79,15 +80,17 @@ def build_signal(
         atr=atr,
         precision=_price_precision(pair),
     )
+    scoring_breakdown = _build_scoring_breakdown(technical_summary, trade_levels)
+    confidence = _confidence_from_summary(overall_summary, technical_summary)
 
-    return {
+    signal = {
         "signal_id": _build_signal_id(pair, timeframe, indicators["calculated_timestamp"]),
         "pair": pair,
         "timeframe": timeframe,
         "price": price,
         "direction": direction,
         "signal_strength": overall_summary,
-        "confidence": _confidence_from_summary(overall_summary),
+        "confidence": confidence,
         "entry": trade_levels["entry"],
         "stop_loss": trade_levels["stop_loss"],
         "take_profit_1": trade_levels["take_profit_1"],
@@ -96,7 +99,12 @@ def build_signal(
         "reasons": _flatten_reasons(technical_summary["reasons"]),
         "invalidation": _build_invalidation(direction, trade_levels["stop_loss"]),
         "status": status,
+        "scoring_breakdown": scoring_breakdown,
+        "quality_grade": _quality_grade(confidence, status),
+        "publish_eligible": _publish_eligible(status, overall_summary, confidence, trade_levels),
+        "warnings": _build_warnings(status, overall_summary, confidence, indicators, trade_levels),
     }
+    return signal
 
 
 def _calculate_trade_levels(
@@ -104,7 +112,7 @@ def _calculate_trade_levels(
     price: float | None,
     atr: float | None,
     precision: int,
-) -> dict[str, float | None]:
+) -> dict[str, float | str | None]:
     if direction == DIRECTION_NEUTRAL or price is None or atr is None or atr <= 0:
         return {
             "entry": None,
@@ -136,7 +144,7 @@ def _calculate_trade_levels(
         "stop_loss": round(stop_loss, precision),
         "take_profit_1": round(take_profit_1, precision),
         "take_profit_2": round(take_profit_2, precision),
-        "risk_reward": round(reward / risk, 2),
+        "risk_reward": f"1:{round(reward / risk, 1)}",
     }
 
 
@@ -156,15 +164,117 @@ def _status_from_summary(summary: str) -> str:
     return STATUS_NO_TRADE
 
 
-def _confidence_from_summary(summary: str) -> float:
+def _confidence_from_summary(summary: str, technical_summary: dict[str, Any] | None = None) -> int:
+    if technical_summary and isinstance(technical_summary.get("confidence"), int):
+        return technical_summary["confidence"]
     confidence_by_summary = {
-        SUMMARY_STRONG_BUY: 0.85,
-        SUMMARY_STRONG_SELL: 0.85,
-        SUMMARY_BUY: 0.65,
-        SUMMARY_SELL: 0.65,
-        SUMMARY_NEUTRAL: 0.5,
+        SUMMARY_STRONG_BUY: 85,
+        SUMMARY_STRONG_SELL: 85,
+        SUMMARY_BUY: 65,
+        SUMMARY_SELL: 65,
+        SUMMARY_NEUTRAL: 50,
     }
     return confidence_by_summary[summary]
+
+
+def _build_scoring_breakdown(
+    technical_summary: dict[str, Any],
+    trade_levels: dict[str, float | str | None],
+) -> dict[str, int]:
+    technical_breakdown = technical_summary.get("scoring_breakdown", {})
+    risk_reward_score = _risk_reward_score(trade_levels.get("risk_reward"))
+    combined_score = int(technical_breakdown.get("combined_score", technical_summary.get("score", 0)))
+    return {
+        "trend_score": int(technical_breakdown.get("trend_score", 0)),
+        "moving_average_score": int(technical_breakdown.get("moving_average_score", 0)),
+        "indicator_score": int(technical_breakdown.get("indicator_score", 0)),
+        "momentum_score": int(technical_breakdown.get("momentum_score", 0)),
+        "volatility_quality_score": int(technical_breakdown.get("volatility_quality_score", 0)),
+        "risk_reward_score": risk_reward_score,
+        "combined_score": combined_score + risk_reward_score,
+    }
+
+
+def _risk_reward_score(risk_reward: str | float | int | None) -> int:
+    ratio = _risk_reward_number(risk_reward)
+    if ratio >= 2:
+        return 10
+    if ratio >= 1.5:
+        return 6
+    if ratio > 0:
+        return -4
+    return 0
+
+
+def _risk_reward_number(risk_reward: str | float | int | None) -> float:
+    if risk_reward is None:
+        return 0.0
+    if isinstance(risk_reward, (float, int)):
+        return float(risk_reward)
+    if isinstance(risk_reward, str) and ":" in risk_reward:
+        try:
+            return float(risk_reward.split(":", 1)[1])
+        except ValueError:
+            return 0.0
+    try:
+        return float(risk_reward)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _quality_grade(confidence: int, status: str) -> str:
+    if confidence >= 90 and status == STATUS_ACTIVE:
+        return "A+"
+    if confidence >= 80 and status == STATUS_ACTIVE:
+        return "A"
+    if confidence >= 70 and status in {STATUS_ACTIVE, STATUS_WATCHLIST}:
+        return "B"
+    if confidence >= 60:
+        return "C"
+    return "D"
+
+
+def _publish_eligible(
+    status: str,
+    signal_strength: str,
+    confidence: int,
+    trade_levels: dict[str, float | str | None],
+) -> bool:
+    has_trade_plan = all(
+        trade_levels.get(key) is not None
+        for key in ("entry", "stop_loss", "take_profit_1", "take_profit_2")
+    )
+    return (
+        status == STATUS_ACTIVE
+        and confidence >= 75
+        and signal_strength in {SUMMARY_STRONG_BUY, SUMMARY_STRONG_SELL}
+        and has_trade_plan
+        and _risk_reward_number(trade_levels.get("risk_reward")) >= 1.5
+    )
+
+
+def _build_warnings(
+    status: str,
+    signal_strength: str,
+    confidence: int,
+    indicators: dict[str, Any],
+    trade_levels: dict[str, float | str | None],
+) -> list[str]:
+    if status == STATUS_NO_TRADE:
+        return ["No trade recommended due to neutral confluence."]
+
+    warnings = []
+    if confidence >= 80:
+        warnings.append("High confidence but monitor spread before entry.")
+
+    rsi = indicators.get("rsi")
+    if signal_strength in {SUMMARY_STRONG_BUY, SUMMARY_STRONG_SELL}:
+        warnings.append("Momentum is strong; avoid late entry if price has moved far from entry.")
+    if rsi is not None and (rsi >= 78 or rsi <= 22):
+        warnings.append("RSI is extended; wait for controlled entry rather than chasing price.")
+    if _risk_reward_number(trade_levels.get("risk_reward")) < 1.5:
+        warnings.append("Risk/reward is below preferred publish threshold.")
+    return warnings
 
 
 def _flatten_reasons(reasons: dict[str, list[str]]) -> list[str]:

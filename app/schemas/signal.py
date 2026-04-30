@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel
 
@@ -12,15 +12,19 @@ class SignalResponse(BaseModel):
     price: Optional[float]
     direction: str
     signal_strength: str
-    confidence: float
+    confidence: int
     entry: Optional[float]
     stop_loss: Optional[float]
     take_profit_1: Optional[float]
     take_profit_2: Optional[float]
-    risk_reward: Optional[float]
+    risk_reward: Optional[str]
     reasons: List[str]
     invalidation: str
     status: str
+    scoring_breakdown: Dict[str, int]
+    quality_grade: str
+    publish_eligible: bool
+    warnings: List[str]
 
 
 class SignalsResponse(BaseModel):

@@ -19,9 +19,21 @@ class TechnicalSummaryResponse(BaseModel):
     moving_average_summary: str
     indicator_summary: str
     overall_summary: str
+    score: int
+    confidence: int
+    scoring_breakdown: Dict[str, int]
     reasons: TechnicalSummaryReasons
+
+
+class MultiTimeframeTechnicalSummaryRow(BaseModel):
+    timeframe: str
+    overall_summary: str
+    moving_average_summary: str
+    indicator_summary: str
+    score: int
 
 
 class MultiTimeframeTechnicalSummaryResponse(BaseModel):
     pair: str
-    timeframes: Dict[str, TechnicalSummaryResponse]
+    rows: List[MultiTimeframeTechnicalSummaryRow]
+    multi_timeframe_bias: str

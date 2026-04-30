@@ -8,7 +8,7 @@ from pydantic import BaseModel
 class ScannerItem(BaseModel):
     pair: str
     direction: str
-    confidence: float
+    confidence: int
     signal_strength: str
     price: Optional[float]
     risk_level: str
