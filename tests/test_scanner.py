@@ -1,0 +1,104 @@
+from typing import Optional
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.services.scanner_service import scan_market
+from app.services.signal_service import DIRECTION_BUY, DIRECTION_NEUTRAL, DIRECTION_SELL
+
+
+client = TestClient(app)
+
+
+def _signal(
+    pair: str,
+    direction: str,
+    confidence: float,
+    signal_strength: str = "BUY",
+    status: str = "WATCHLIST",
+    risk_reward: Optional[float] = 2.0,
+) -> dict:
+    return {
+        "pair": pair,
+        "direction": direction,
+        "confidence": confidence,
+        "signal_strength": signal_strength,
+        "price": 100.0,
+        "risk_reward": risk_reward,
+        "status": status,
+    }
+
+
+def test_scanner_ranks_opportunities_by_confidence() -> None:
+    result = scan_market(
+        signals=[
+            _signal("EURUSD", DIRECTION_BUY, 0.65),
+            _signal("GBPUSD", DIRECTION_SELL, 0.85),
+            _signal("USDJPY", DIRECTION_NEUTRAL, 0.50, signal_strength="NEUTRAL", status="NO_TRADE"),
+        ]
+    )
+
+    assert [item["pair"] for item in result["opportunities"]] == ["GBPUSD", "EURUSD", "USDJPY"]
+    assert result["opportunities"][0]["risk_level"] == "LOW"
+
+
+def test_scanner_filters_by_direction() -> None:
+    result = scan_market(
+        direction=DIRECTION_BUY,
+        signals=[
+            _signal("EURUSD", DIRECTION_BUY, 0.65),
+            _signal("GBPUSD", DIRECTION_SELL, 0.85),
+        ],
+    )
+
+    assert result["count"] == 1
+    assert result["opportunities"][0]["direction"] == DIRECTION_BUY
+
+
+def test_scanner_filters_by_min_confidence_percentage() -> None:
+    result = scan_market(
+        min_confidence=70,
+        signals=[
+            _signal("EURUSD", DIRECTION_BUY, 0.65),
+            _signal("GBPUSD", DIRECTION_SELL, 0.85),
+        ],
+    )
+
+    assert result["count"] == 1
+    assert result["opportunities"][0]["pair"] == "GBPUSD"
+
+
+def test_scanner_endpoint_returns_ranked_opportunities() -> None:
+    response = client.get("/api/v1/scanner?timeframe=1h")
+    payload = response.json()
+
+    assert response.status_code == 200
+    assert payload["timeframe"] == "1h"
+    assert payload["count"] == len(payload["opportunities"])
+
+    item = payload["opportunities"][0]
+    assert set(item.keys()) == {
+        "pair",
+        "direction",
+        "confidence",
+        "signal_strength",
+        "price",
+        "risk_level",
+        "status",
+    }
+
+
+def test_scanner_endpoint_applies_filters() -> None:
+    response = client.get("/api/v1/scanner?timeframe=1h&direction=BUY&min_confidence=60")
+    payload = response.json()
+
+    assert response.status_code == 200
+    assert all(item["direction"] == DIRECTION_BUY for item in payload["opportunities"])
+    assert all(item["confidence"] >= 0.60 for item in payload["opportunities"])
+
+
+def test_scanner_rejects_invalid_direction() -> None:
+    response = client.get("/api/v1/scanner?direction=NEUTRAL")
+
+    assert response.status_code == 400
+    assert "Unsupported scanner direction" in response.json()["detail"]
