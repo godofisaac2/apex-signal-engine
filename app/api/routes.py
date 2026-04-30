@@ -15,6 +15,7 @@ from app.services.market_data_service import (
     get_supported_timeframes,
 )
 from app.schemas.backtesting import BacktestRequest, BacktestResponse
+from app.schemas.history import HistoryPerformanceResponse, SignalHistoryListResponse, SignalHistoryRecord
 from app.schemas.indicator import IndicatorResponse
 from app.schemas.market import CandlesResponse, PairsResponse
 from app.schemas.outcome import OutcomeEvaluateRequest, SignalOutcomeResponse, SignalOutcomesResponse
@@ -31,6 +32,15 @@ from app.services.outcome_service import (
     get_tracked_outcomes,
 )
 from app.services.scanner_service import ScannerValidationError, scan_market
+from app.services.signal_history_service import (
+    SignalHistoryNotFoundError,
+    get_history_performance,
+    get_signal_history,
+    list_signal_history,
+    mark_signal_sent_to_telegram,
+    record_signal_history,
+    record_signals_history,
+)
 from app.services.signal_service import SignalNotFoundError, get_signal_by_id, get_signals
 from app.services.telegram_service import TelegramPublishError, send_signal_to_telegram
 from app.services.technical_summary_service import get_multi_timeframe_summary, get_technical_summary
@@ -107,6 +117,7 @@ def multi_timeframe_technical_summary(pair: str) -> dict[str, Any]:
 @router.get("/signals", response_model=SignalsResponse)
 def signals() -> dict[str, Any]:
     signal_data = get_signals()
+    record_signals_history(signal_data)
     return {
         "count": len(signal_data),
         "signals": signal_data,
@@ -116,7 +127,9 @@ def signals() -> dict[str, Any]:
 @router.get("/signals/{signal_id}", response_model=SignalResponse)
 def signal(signal_id: str) -> dict[str, Any]:
     try:
-        return get_signal_by_id(signal_id)
+        signal_data = get_signal_by_id(signal_id)
+        record_signal_history(signal_data)
+        return signal_data
     except SignalNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -160,6 +173,44 @@ def backtest_summary() -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.get("/history/signals", response_model=SignalHistoryListResponse)
+def history_signals(
+    pair: Optional[str] = Query(default=None),
+    timeframe: Optional[str] = Query(default=None),
+    direction: Optional[str] = Query(default=None),
+    status: Optional[str] = Query(default=None),
+    outcome_status: Optional[str] = Query(default=None),
+    sent_to_telegram: Optional[bool] = Query(default=None),
+    limit: int = Query(default=100),
+) -> dict[str, Any]:
+    signal_data = list_signal_history(
+        pair=pair,
+        timeframe=timeframe,
+        direction=direction,
+        status=status,
+        outcome_status=outcome_status,
+        sent_to_telegram=sent_to_telegram,
+        limit=limit,
+    )
+    return {
+        "count": len(signal_data),
+        "signals": signal_data,
+    }
+
+
+@router.get("/history/signals/{signal_id}", response_model=SignalHistoryRecord)
+def history_signal(signal_id: str) -> dict[str, Any]:
+    try:
+        return get_signal_history(signal_id)
+    except SignalHistoryNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/history/performance", response_model=HistoryPerformanceResponse)
+def history_performance() -> dict[str, Any]:
+    return get_history_performance()
+
+
 @router.get("/outcomes", response_model=SignalOutcomesResponse)
 def outcomes() -> dict[str, Any]:
     outcome_data = get_tracked_outcomes()
@@ -191,7 +242,10 @@ def outcome(signal_id: str) -> dict[str, Any]:
 def telegram_send_signal(payload: TelegramSignalRequest) -> dict[str, Any]:
     signal_payload = _extract_signal_payload(payload)
     try:
-        return send_signal_to_telegram(signal_payload)
+        result = send_signal_to_telegram(signal_payload)
+        if result.get("success"):
+            mark_signal_sent_to_telegram(signal_payload, dry_run=bool(result.get("dry_run")))
+        return result
     except TelegramPublishError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except SignalNotFoundError as exc:

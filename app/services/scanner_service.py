@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.market_data_service import SUPPORTED_PAIRS
+from app.services.signal_history_service import record_signals_history
 from app.services.signal_service import DIRECTION_BUY, DIRECTION_SELL, get_signal
 
 
@@ -22,6 +23,8 @@ def scan_market(
     normalized_direction = _validate_direction(direction)
     confidence_threshold = _validate_min_confidence(min_confidence)
     signal_data = signals if signals is not None else _get_timeframe_signals(timeframe)
+    if signals is None:
+        record_signals_history(signal_data)
 
     opportunities = [
         _scanner_item(signal)
