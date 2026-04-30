@@ -18,6 +18,11 @@ class Settings(BaseModel):
     telegram_bot_token: Optional[str] = None
     telegram_chat_id: Optional[str] = None
     telegram_dry_run: bool = True
+    market_data_mode: str = "mock"
+    market_data_csv_path: Optional[str] = None
+    live_data_provider_name: str = "unconfigured"
+    live_data_api_key: Optional[str] = None
+    live_data_base_url: Optional[str] = None
 
 
 def _load_settings() -> Settings:
@@ -31,6 +36,11 @@ def _load_settings() -> Settings:
         telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN"),
         telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID"),
         telegram_dry_run=telegram_dry_run,
+        market_data_mode=os.getenv("MARKET_DATA_MODE", "mock").lower(),
+        market_data_csv_path=os.getenv("MARKET_DATA_CSV_PATH"),
+        live_data_provider_name=os.getenv("LIVE_DATA_PROVIDER_NAME", "unconfigured"),
+        live_data_api_key=os.getenv("LIVE_DATA_API_KEY"),
+        live_data_base_url=os.getenv("LIVE_DATA_BASE_URL"),
     )
 
 

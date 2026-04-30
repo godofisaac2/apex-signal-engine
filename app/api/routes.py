@@ -11,6 +11,7 @@ from app.services.market_data_service import (
     MIN_CANDLES_PER_SERIES,
     MarketDataValidationError,
     get_candles,
+    get_market_data_status,
     get_supported_pairs,
     get_supported_timeframes,
 )
@@ -58,6 +59,11 @@ def health_check() -> dict[str, str]:
 @router.get("/pairs", response_model=PairsResponse)
 def supported_pairs() -> dict[str, list[str]]:
     return {"pairs": get_supported_pairs()}
+
+
+@router.get("/market-data/status")
+def market_data_status() -> dict[str, Any]:
+    return get_market_data_status()
 
 
 @router.get("/candles/{pair}", response_model=CandlesResponse)
