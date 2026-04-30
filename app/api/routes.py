@@ -18,9 +18,11 @@ from app.schemas.indicator import IndicatorResponse
 from app.schemas.market import CandlesResponse, PairsResponse
 from app.schemas.scanner import ScannerResponse
 from app.schemas.signal import SignalResponse, SignalsResponse
+from app.schemas.telegram import TelegramSendSignalResponse, TelegramSignalRequest
 from app.schemas.technical_summary import MultiTimeframeTechnicalSummaryResponse, TechnicalSummaryResponse
 from app.services.scanner_service import ScannerValidationError, scan_market
 from app.services.signal_service import SignalNotFoundError, get_signal_by_id, get_signals
+from app.services.telegram_service import TelegramPublishError, send_signal_to_telegram
 from app.services.technical_summary_service import get_multi_timeframe_summary, get_technical_summary
 
 router = APIRouter()
@@ -123,3 +125,32 @@ def scanner(
         )
     except (MarketDataValidationError, ScannerValidationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/telegram/send-signal", response_model=TelegramSendSignalResponse)
+def telegram_send_signal(payload: TelegramSignalRequest) -> dict[str, Any]:
+    signal_payload = _extract_signal_payload(payload)
+    try:
+        return send_signal_to_telegram(signal_payload)
+    except TelegramPublishError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except SignalNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+def _extract_signal_payload(payload: TelegramSignalRequest) -> dict[str, Any]:
+    if payload.signal is not None:
+        return payload.signal
+
+    body = payload.model_dump(exclude_none=True)
+    extra = getattr(payload, "__pydantic_extra__", None) or {}
+    full_payload = {**body, **extra}
+
+    signal_fields = {"pair", "timeframe", "direction", "signal_strength", "confidence", "status"}
+    if signal_fields & set(full_payload):
+        return full_payload
+
+    if payload.signal_id:
+        return get_signal_by_id(payload.signal_id)
+
+    raise TelegramPublishError("Request must include either signal_id or a full signal payload.")
