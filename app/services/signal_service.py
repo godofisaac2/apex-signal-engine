@@ -99,6 +99,7 @@ def build_signal(
         "reasons": _flatten_reasons(technical_summary["reasons"]),
         "invalidation": _build_invalidation(direction, trade_levels["stop_loss"]),
         "status": status,
+        "outcome_status": _default_outcome_status(status),
         "scoring_breakdown": scoring_breakdown,
         "quality_grade": _quality_grade(confidence, status),
         "publish_eligible": _publish_eligible(status, overall_summary, confidence, trade_levels),
@@ -162,6 +163,10 @@ def _status_from_summary(summary: str) -> str:
     if summary in {SUMMARY_BUY, SUMMARY_SELL}:
         return STATUS_WATCHLIST
     return STATUS_NO_TRADE
+
+
+def _default_outcome_status(status: str) -> str:
+    return "NO_TRADE" if status == STATUS_NO_TRADE else "OPEN"
 
 
 def _confidence_from_summary(summary: str, technical_summary: dict[str, Any] | None = None) -> int:

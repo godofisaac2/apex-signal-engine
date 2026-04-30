@@ -16,10 +16,18 @@ from app.services.market_data_service import (
 )
 from app.schemas.indicator import IndicatorResponse
 from app.schemas.market import CandlesResponse, PairsResponse
+from app.schemas.outcome import OutcomeEvaluateRequest, SignalOutcomeResponse, SignalOutcomesResponse
 from app.schemas.scanner import ScannerResponse
 from app.schemas.signal import SignalResponse, SignalsResponse
 from app.schemas.telegram import TelegramSendSignalResponse, TelegramSignalRequest
 from app.schemas.technical_summary import MultiTimeframeTechnicalSummaryResponse, TechnicalSummaryResponse
+from app.services.outcome_service import (
+    OutcomeNotFoundError,
+    OutcomeValidationError,
+    evaluate_signal_payload,
+    get_tracked_outcome,
+    get_tracked_outcomes,
+)
 from app.services.scanner_service import ScannerValidationError, scan_market
 from app.services.signal_service import SignalNotFoundError, get_signal_by_id, get_signals
 from app.services.telegram_service import TelegramPublishError, send_signal_to_telegram
@@ -125,6 +133,33 @@ def scanner(
         )
     except (MarketDataValidationError, ScannerValidationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/outcomes", response_model=SignalOutcomesResponse)
+def outcomes() -> dict[str, Any]:
+    outcome_data = get_tracked_outcomes()
+    return {
+        "count": len(outcome_data),
+        "outcomes": outcome_data,
+    }
+
+
+@router.post("/outcomes/evaluate", response_model=SignalOutcomeResponse)
+def evaluate_outcome(payload: OutcomeEvaluateRequest) -> dict[str, Any]:
+    try:
+        return evaluate_signal_payload(payload)
+    except (MarketDataValidationError, OutcomeValidationError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except SignalNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/outcomes/{signal_id}", response_model=SignalOutcomeResponse)
+def outcome(signal_id: str) -> dict[str, Any]:
+    try:
+        return get_tracked_outcome(signal_id)
+    except OutcomeNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post("/telegram/send-signal", response_model=TelegramSendSignalResponse)

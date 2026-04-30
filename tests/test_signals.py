@@ -60,6 +60,7 @@ def test_buy_signal_structure_and_risk_reward_calculation() -> None:
         "reasons",
         "invalidation",
         "status",
+        "outcome_status",
         "scoring_breakdown",
         "quality_grade",
         "publish_eligible",
@@ -67,6 +68,7 @@ def test_buy_signal_structure_and_risk_reward_calculation() -> None:
     }
     assert signal["direction"] == DIRECTION_BUY
     assert signal["status"] == STATUS_ACTIVE
+    assert signal["outcome_status"] == "OPEN"
     assert signal["entry"] == 100.0
     assert signal["stop_loss"] == 97.0
     assert signal["take_profit_1"] == 103.0
@@ -114,6 +116,7 @@ def test_neutral_signal_is_not_active_trade() -> None:
 
     assert signal["direction"] == DIRECTION_NEUTRAL
     assert signal["status"] == STATUS_NO_TRADE
+    assert signal["outcome_status"] == "NO_TRADE"
     assert signal["entry"] is None
     assert signal["stop_loss"] is None
     assert signal["take_profit_1"] is None
@@ -134,7 +137,7 @@ def test_signals_endpoint_returns_signal_collection() -> None:
     assert payload["signals"][0]["status"] in {STATUS_ACTIVE, STATUS_WATCHLIST, STATUS_NO_TRADE}
     assert isinstance(payload["signals"][0]["confidence"], int)
     assert 0 <= payload["signals"][0]["confidence"] <= 100
-    for field in ("scoring_breakdown", "quality_grade", "publish_eligible", "warnings"):
+    for field in ("outcome_status", "scoring_breakdown", "quality_grade", "publish_eligible", "warnings"):
         assert field in payload["signals"][0]
 
 

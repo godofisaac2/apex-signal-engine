@@ -21,6 +21,7 @@ class SignalResponse(BaseModel):
     reasons: List[str]
     invalidation: str
     status: str
+    outcome_status: str
     scoring_breakdown: Dict[str, int]
     quality_grade: str
     publish_eligible: bool
