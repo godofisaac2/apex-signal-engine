@@ -14,6 +14,7 @@ from app.services.market_data_service import (
     get_supported_pairs,
     get_supported_timeframes,
 )
+from app.schemas.backtesting import BacktestRequest, BacktestResponse
 from app.schemas.indicator import IndicatorResponse
 from app.schemas.market import CandlesResponse, PairsResponse
 from app.schemas.outcome import OutcomeEvaluateRequest, SignalOutcomeResponse, SignalOutcomesResponse
@@ -21,6 +22,7 @@ from app.schemas.scanner import ScannerResponse
 from app.schemas.signal import SignalResponse, SignalsResponse
 from app.schemas.telegram import TelegramSendSignalResponse, TelegramSignalRequest
 from app.schemas.technical_summary import MultiTimeframeTechnicalSummaryResponse, TechnicalSummaryResponse
+from app.services.backtesting_service import BacktestValidationError, run_backtest, run_default_summary
 from app.services.outcome_service import (
     OutcomeNotFoundError,
     OutcomeValidationError,
@@ -132,6 +134,29 @@ def scanner(
             min_confidence=min_confidence,
         )
     except (MarketDataValidationError, ScannerValidationError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/backtest", response_model=BacktestResponse)
+def backtest(payload: BacktestRequest) -> dict[str, Any]:
+    try:
+        return run_backtest(
+            pair=payload.pair,
+            timeframe=payload.timeframe,
+            periods=payload.periods,
+            min_confidence=payload.min_confidence,
+            direction=payload.direction,
+            include_no_trade=payload.include_no_trade,
+        )
+    except (BacktestValidationError, MarketDataValidationError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/backtest/summary", response_model=BacktestResponse)
+def backtest_summary() -> dict[str, Any]:
+    try:
+        return run_default_summary()
+    except (BacktestValidationError, MarketDataValidationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
