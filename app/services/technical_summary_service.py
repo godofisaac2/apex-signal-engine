@@ -6,6 +6,7 @@ import pandas as pd
 
 from app.services.indicator_service import calculate_indicators
 from app.services.market_data_service import MIN_CANDLES_PER_SERIES, SUPPORTED_TIMEFRAMES, get_candles
+from app.services import signal_quality_service as quality
 from app.services.signal_tradability_service import assess_signal_tradability
 
 
@@ -37,6 +38,16 @@ def _get_single_timeframe_summary(pair: str, timeframe: str) -> dict[str, Any]:
     candles = get_candles(pair=pair, timeframe=timeframe, limit=MIN_CANDLES_PER_SERIES)
     indicators = calculate_indicators(pd.DataFrame(candles), include_dataframe=True)
     summary = classify_technical_summary(indicators)
+    direction = _direction_from_summary(summary["overall_summary"])
+    status = quality.status_from_summary(summary["overall_summary"])
+    qa_analysis = quality.analyze_signal_quality(direction, summary, indicators)
+    primary_signal_confidence = quality.calibrated_confidence(
+        summary["overall_summary"],
+        summary,
+        status,
+        qa_analysis,
+    )
+    primary_signal_qa_status = quality.qa_status(status, primary_signal_confidence, qa_analysis)
     indicators.pop("dataframe", None)
 
     return {
@@ -44,6 +55,13 @@ def _get_single_timeframe_summary(pair: str, timeframe: str) -> dict[str, Any]:
         "timeframe": timeframe,
         "calculated_timestamp": indicators["calculated_timestamp"],
         "latest_close": indicators["latest_close"],
+        "primary_signal_confidence": primary_signal_confidence,
+        "primary_signal_qa_status": primary_signal_qa_status,
+        "confidence_band": quality.confidence_band(primary_signal_confidence),
+        "conflict_count": qa_analysis["conflict_count"],
+        "severe_conflict": qa_analysis["severe_conflict"],
+        "late_entry_warning": qa_analysis["late_entry_warning"],
+        "publish_blockers": [],
         **summary,
     }
 
@@ -58,8 +76,8 @@ def get_multi_timeframe_summary(pair: str) -> dict[str, Any]:
             "indicator_summary": summary["indicator_summary"],
             "score": summary["score"],
             "confidence": summary["confidence"],
-            "confidence_band": _confidence_band(summary["confidence"]),
-            "qa_status": _timeframe_qa_status(summary),
+            "confidence_band": quality.confidence_band(summary.get("primary_signal_confidence", summary["confidence"])),
+            "qa_status": summary.get("primary_signal_qa_status", _timeframe_qa_status(summary)),
             "direction": _direction_from_summary(summary["overall_summary"]),
             "bias": _bias_from_summary(summary["overall_summary"]),
             "trend_state": _state_from_score(summary["scoring_breakdown"]["trend_score"], "Range"),
@@ -139,6 +157,10 @@ def build_multi_timeframe_decision(
     return {
         "primary_timeframe": primary_timeframe,
         "current_price": primary.get("latest_close"),
+        "primary_signal_confidence": primary.get("primary_signal_confidence", primary.get("confidence")),
+        "primary_signal_qa_status": primary.get("primary_signal_qa_status", _timeframe_qa_status(primary)),
+        "mtf_adjusted_confidence": _mtf_adjusted_confidence(primary, alignment_score, mtf_conflict, severe_conflict, late_entry_warning),
+        "mtf_decision": decision,
         "timeframe_breakdown": breakdown,
         "lower_timeframe_bias": lower_bias,
         "higher_timeframe_bias": higher_bias,
@@ -437,13 +459,19 @@ def _confidence_from_score(score: int, summary: str, scoring_breakdown: dict[str
 
 def _timeframe_breakdown_row(timeframe: str, summary: dict[str, Any]) -> dict[str, Any]:
     scoring = summary["scoring_breakdown"]
+    confidence = int(summary.get("primary_signal_confidence", summary["confidence"]))
+    qa_status = summary.get("primary_signal_qa_status", _timeframe_qa_status(summary))
     return {
         "timeframe": timeframe,
         "direction": _direction_from_summary(summary["overall_summary"]),
         "bias": _bias_from_summary(summary["overall_summary"]),
-        "confidence": summary["confidence"],
-        "confidence_band": _confidence_band(summary["confidence"]),
-        "qa_status": _timeframe_qa_status(summary),
+        "confidence": confidence,
+        "raw_confidence": summary["confidence"],
+        "confidence_band": quality.confidence_band(confidence),
+        "qa_status": qa_status,
+        "conflict_count": int(summary.get("conflict_count", 0)),
+        "severe_conflict": bool(summary.get("severe_conflict", False)),
+        "late_entry_warning": bool(summary.get("late_entry_warning", False)),
         "trend_state": _state_from_score(scoring["trend_score"], "Range"),
         "momentum_state": _state_from_score(scoring["momentum_score"], "Flat"),
         "volatility_state": _volatility_state(scoring["volatility_quality_score"]),
@@ -466,18 +494,6 @@ def _bias_from_summary(summary: str) -> str:
     if direction == "SELL":
         return "Bearish"
     return "Neutral"
-
-
-def _confidence_band(confidence: int) -> str:
-    if confidence >= 90:
-        return "INSTITUTIONAL_GRADE"
-    if confidence >= 80:
-        return "HIGH_CONVICTION"
-    if confidence >= 65:
-        return "MODERATE"
-    if confidence >= 50:
-        return "LOW"
-    return "AVOID"
 
 
 def _timeframe_qa_status(summary: dict[str, Any]) -> str:
@@ -541,6 +557,27 @@ def _mtf_conflict(primary_direction: str, lower_bias: str, higher_bias: str) -> 
     return higher_bias == opposite or (higher_bias == "Mixed" and lower_bias == opposite)
 
 
+def _mtf_adjusted_confidence(
+    primary: dict[str, Any],
+    alignment_score: int,
+    mtf_conflict: bool,
+    severe_conflict: bool,
+    late_entry_warning: bool,
+) -> int:
+    confidence = int(primary.get("primary_signal_confidence", primary.get("confidence", 0)))
+    if alignment_score >= 80 and not mtf_conflict:
+        confidence += 4
+    elif alignment_score < 40:
+        confidence -= 8
+    if mtf_conflict:
+        confidence -= 8
+    if severe_conflict:
+        confidence = min(confidence, 60)
+    if late_entry_warning:
+        confidence -= 4
+    return max(0, min(100, int(round(confidence))))
+
+
 def _late_entry_from_reasons(summary: dict[str, Any]) -> bool:
     reasons = summary.get("reasons", {})
     text = " ".join(item for group in reasons.values() for item in group).lower()
@@ -564,7 +601,9 @@ def _final_decision(
         return "AVOID"
     if mtf_conflict or late_entry_warning or tradability.get("tradable") is False:
         return "REVIEW"
-    if primary["confidence"] >= 70 and _timeframe_qa_status(primary) == "PASS" and alignment_score >= 60 and higher_bias in {_bias_from_summary(primary["overall_summary"]), "Mixed"}:
+    primary_confidence = int(primary.get("primary_signal_confidence", primary.get("confidence", 0)))
+    primary_qa_status = primary.get("primary_signal_qa_status", _timeframe_qa_status(primary))
+    if primary_confidence >= 70 and primary_qa_status == "PASS" and alignment_score >= 60 and higher_bias in {_bias_from_summary(primary["overall_summary"]), "Mixed"}:
         return "TRADE"
     if lower_bias == "Mixed" or higher_bias == "Mixed":
         return "REVIEW"

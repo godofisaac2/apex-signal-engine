@@ -37,6 +37,9 @@ def _signal(
         "late_entry_warning": False,
         "spread_status": "NORMAL",
         "spread_pips": 1.0,
+        "spread_points": None,
+        "spread_unit": "pips",
+        "normalized_spread": 1.0,
         "price_reconciliation_status": "PASS",
         "tradable": True,
         "quality_grade": quality_grade or ("A" if confidence >= 80 else "C"),
@@ -106,9 +109,12 @@ def test_scanner_endpoint_returns_ranked_opportunities() -> None:
         "conflict_count",
         "severe_conflict",
         "late_entry_warning",
-        "spread_status",
-        "spread_pips",
-        "price_reconciliation_status",
+            "spread_status",
+            "spread_pips",
+            "spread_points",
+            "spread_unit",
+            "normalized_spread",
+            "price_reconciliation_status",
         "tradable",
         "quality_grade",
         "data_available",
@@ -155,6 +161,27 @@ def test_scanner_endpoint_returns_integer_confidence_and_ranked_results() -> Non
         and "conflict_count" in item
         for item in payload["opportunities"]
     )
+
+
+def test_scanner_preserves_xauusd_spread_point_fields() -> None:
+    result = scan_market(
+        signals=[
+            {
+                **_signal("XAUUSD", DIRECTION_BUY, 84, status="ACTIVE", publish_eligible=True, quality_grade="A"),
+                "spread_pips": None,
+                "spread_points": 40.0,
+                "spread_unit": "points",
+                "normalized_spread": 40.0,
+            }
+        ]
+    )
+
+    item = result["opportunities"][0]
+    assert item["pair"] == "XAUUSD"
+    assert item["spread_pips"] is None
+    assert item["spread_points"] == 40.0
+    assert item["spread_unit"] == "points"
+    assert item["normalized_spread"] == 40.0
 
 
 def test_scanner_ranks_publishable_signals_first() -> None:

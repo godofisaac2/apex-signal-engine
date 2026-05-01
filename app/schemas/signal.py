@@ -39,6 +39,9 @@ class SignalResponse(BaseModel):
     live_mid: Optional[float] = None
     spread: Optional[float] = None
     spread_pips: Optional[float] = None
+    spread_points: Optional[float] = None
+    spread_unit: Optional[str] = None
+    normalized_spread: Optional[float] = None
     spread_status: Optional[str] = None
     price_reconciliation_status: Optional[str] = None
     price_deviation_pips: Optional[float] = None

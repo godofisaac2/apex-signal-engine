@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services.market_data_service import SUPPORTED_TIMEFRAMES
+from app.services.signal_service import get_signal
 from app.services.technical_summary_service import (
     SUMMARY_BUY,
     SUMMARY_NEUTRAL,
@@ -139,6 +140,23 @@ def test_technical_summary_endpoint_returns_reasons() -> None:
     assert {row["timeframe"] for row in payload["timeframe_breakdown"]} == set(SUPPORTED_TIMEFRAMES)
     for field in ["summary", "what_this_means", "key_risks", "next_confirmation_to_watch"]:
         assert field in payload
+
+
+def test_signal_and_technical_summary_primary_qa_are_consistent(monkeypatch) -> None:
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "market_data_mode", "mock")
+
+    signal = get_signal(pair="EURUSD", timeframe="1h")
+    summary = client.get("/api/v1/technical-summary/EURUSD?timeframe=1h").json()
+    primary_row = next(row for row in summary["timeframe_breakdown"] if row["timeframe"] == "1h")
+
+    assert summary["primary_signal_confidence"] == signal["confidence"]
+    assert summary["primary_signal_qa_status"] == signal["qa_status"]
+    assert primary_row["confidence"] == signal["confidence"]
+    assert primary_row["qa_status"] == signal["qa_status"]
+    assert isinstance(summary["mtf_adjusted_confidence"], int)
+    assert summary["mtf_decision"] == summary["decision"]
 
 
 def test_multi_timeframe_summary_endpoint_returns_all_timeframes() -> None:

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.market_data_service import get_supported_pairs
+from app.services import signal_quality_service as quality
 from app.services.signal_history_service import record_signals_history
 from app.services.signal_service import DIRECTION_BUY, DIRECTION_SELL, get_signal
 
@@ -63,7 +64,7 @@ def _scanner_item(signal: dict[str, Any]) -> dict[str, Any]:
         "price": signal["price"],
         "risk_level": _risk_level(signal),
         "status": signal["status"],
-        "confidence_band": signal.get("confidence_band", _confidence_band(signal["confidence"])),
+        "confidence_band": signal.get("confidence_band", quality.confidence_band(signal["confidence"])),
         "qa_status": signal.get("qa_status", "REVIEW"),
         "publish_eligible": bool(signal.get("publish_eligible", False)),
         "publish_blockers": list(signal.get("publish_blockers", [])),
@@ -72,6 +73,9 @@ def _scanner_item(signal: dict[str, Any]) -> dict[str, Any]:
         "late_entry_warning": bool(signal.get("late_entry_warning", False)),
         "spread_status": signal.get("spread_status"),
         "spread_pips": signal.get("spread_pips"),
+        "spread_points": signal.get("spread_points"),
+        "spread_unit": signal.get("spread_unit"),
+        "normalized_spread": signal.get("normalized_spread"),
         "price_reconciliation_status": signal.get("price_reconciliation_status"),
         "tradable": bool(signal.get("tradable", False)),
         "quality_grade": signal.get("quality_grade", "D"),
@@ -141,16 +145,6 @@ def _risk_reward_number(risk_reward: str | float | int | None) -> float:
         return 0.0
 
 
-def _confidence_band(confidence: int) -> str:
-    if confidence >= 90:
-        return "INSTITUTIONAL_GRADE"
-    if confidence >= 80:
-        return "HIGH_CONVICTION"
-    if confidence >= 65:
-        return "MODERATE"
-    if confidence >= 50:
-        return "LOW"
-    return "AVOID"
 
 
 def _quality_rank(quality_grade: str) -> int:

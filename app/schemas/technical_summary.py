@@ -23,6 +23,15 @@ class TechnicalSummaryResponse(BaseModel):
     overall_summary: str
     score: int
     confidence: int
+    confidence_band: Optional[str] = None
+    primary_signal_confidence: Optional[int] = None
+    primary_signal_qa_status: Optional[str] = None
+    mtf_adjusted_confidence: Optional[int] = None
+    mtf_decision: Optional[str] = None
+    conflict_count: Optional[int] = None
+    severe_conflict: Optional[bool] = None
+    late_entry_warning: Optional[bool] = None
+    publish_blockers: List[str] = Field(default_factory=list)
     scoring_breakdown: Dict[str, int]
     reasons: TechnicalSummaryReasons
     timeframe_breakdown: List[Dict[str, Any]] = Field(default_factory=list)

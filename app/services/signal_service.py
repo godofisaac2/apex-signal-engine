@@ -9,6 +9,7 @@ from app.services.data_providers import ApexCandleUnavailableError, MarketDataVa
 from app.services.data_providers.base import normalize_pair, validate_timeframe
 from app.services.indicator_service import calculate_indicators
 from app.services.market_data_service import MIN_CANDLES_PER_SERIES, SUPPORTED_TIMEFRAMES, get_candles, get_supported_pairs
+from app.services import signal_quality_service as quality
 from app.services.signal_tradability_service import assess_signal_tradability
 from app.services.technical_summary_service import (
     SUMMARY_BUY,
@@ -147,6 +148,9 @@ def build_data_unavailable_signal(pair: str, timeframe: str, error: str) -> dict
         "live_mid": None,
         "spread": None,
         "spread_pips": None,
+        "spread_points": None,
+        "spread_unit": _spread_unit(pair),
+        "normalized_spread": None,
         "spread_status": "UNKNOWN",
         "price_reconciliation_status": "UNKNOWN",
         "price_deviation_pips": None,
@@ -174,33 +178,25 @@ def build_signal(
         atr=atr,
         precision=_price_precision(pair),
     )
-    qa_analysis = _analyze_signal_quality(direction, technical_summary, indicators)
+    qa_analysis = quality.analyze_signal_quality(direction, technical_summary, indicators)
     scoring_breakdown = _build_scoring_breakdown(
         technical_summary,
         trade_levels,
         conflict_penalty=-qa_analysis["conflict_penalty"],
     )
-    confidence = _calibrated_confidence(
-        overall_summary=overall_summary,
-        technical_summary=technical_summary,
-        status=status,
-        conflict_penalty=qa_analysis["conflict_penalty"],
-        severe_conflict=qa_analysis["severe_conflict"],
-        conflict_count=qa_analysis["conflict_count"],
-        late_entry_warning=qa_analysis["late_entry_warning"],
-    )
-    qa_status = _qa_status(status, confidence, qa_analysis)
+    confidence = quality.calibrated_confidence(overall_summary, technical_summary, status, qa_analysis)
+    qa_status = quality.qa_status(status, confidence, qa_analysis)
     tradability = assess_signal_tradability(
         pair=pair,
         timeframe=timeframe,
         entry=trade_levels["entry"],
     )
-    publish_blockers = _publish_blockers(
+    publish_blockers = quality.publish_blockers(
         status=status,
         confidence=confidence,
         data_available=True,
         severe_conflict=qa_analysis["severe_conflict"],
-        qa_status=qa_status,
+        qa_status_value=qa_status,
         trade_levels=trade_levels,
         tradability=tradability,
     )
@@ -225,13 +221,13 @@ def build_signal(
         "status": status,
         "outcome_status": _default_outcome_status(status),
         "scoring_breakdown": scoring_breakdown,
-        "quality_grade": _quality_grade(confidence, status),
+        "quality_grade": quality.quality_grade(confidence, status),
         "publish_eligible": not publish_blockers,
         "qa_status": qa_status,
         "conflict_count": qa_analysis["conflict_count"],
         "severe_conflict": qa_analysis["severe_conflict"],
         "late_entry_warning": qa_analysis["late_entry_warning"],
-        "confidence_band": _confidence_band(confidence),
+        "confidence_band": quality.confidence_band(confidence),
         "publish_blockers": publish_blockers,
         "warnings": _unique_messages(warnings),
         **tradability,
@@ -301,19 +297,6 @@ def _default_outcome_status(status: str) -> str:
     return "NO_TRADE" if status == STATUS_NO_TRADE else "OPEN"
 
 
-def _confidence_from_summary(summary: str, technical_summary: dict[str, Any] | None = None) -> int:
-    if technical_summary and isinstance(technical_summary.get("confidence"), int):
-        return technical_summary["confidence"]
-    confidence_by_summary = {
-        SUMMARY_STRONG_BUY: 85,
-        SUMMARY_STRONG_SELL: 85,
-        SUMMARY_BUY: 65,
-        SUMMARY_SELL: 65,
-        SUMMARY_NEUTRAL: 50,
-    }
-    return confidence_by_summary[summary]
-
-
 def _build_scoring_breakdown(
     technical_summary: dict[str, Any],
     trade_levels: dict[str, float | str | None],
@@ -334,215 +317,12 @@ def _build_scoring_breakdown(
     }
 
 
-def _calibrated_confidence(
-    overall_summary: str,
-    technical_summary: dict[str, Any],
-    status: str,
-    conflict_penalty: int,
-    severe_conflict: bool,
-    conflict_count: int,
-    late_entry_warning: bool,
-) -> int:
-    confidence = _confidence_from_summary(overall_summary, technical_summary)
-    confidence -= conflict_penalty
-    if conflict_count >= 2:
-        confidence = min(confidence, 78)
-    if severe_conflict:
-        confidence = min(confidence, 64)
-    if status == STATUS_NO_TRADE:
-        confidence = min(confidence, 50)
-    return max(0, min(100, int(round(confidence))))
-
-
-def _analyze_signal_quality(
-    direction: str,
-    technical_summary: dict[str, Any],
-    indicators: dict[str, Any],
-) -> dict[str, Any]:
-    breakdown = technical_summary.get("scoring_breakdown", {})
-    trend_score = int(breakdown.get("trend_score", 0))
-    moving_average_score = int(breakdown.get("moving_average_score", 0))
-    indicator_score = int(breakdown.get("indicator_score", 0))
-    momentum_score = int(breakdown.get("momentum_score", 0))
-    volatility_quality_score = int(breakdown.get("volatility_quality_score", 0))
-
-    conflict_count = 0
-    severe_conflict = False
-    conflict_penalty = 0
-    warnings: list[str] = []
-
-    if _opposed(trend_score, moving_average_score) and min(abs(trend_score), abs(moving_average_score)) >= 8:
-        conflict_count += 1
-        conflict_penalty += 8
-        warnings.append("Trend and moving average signals conflict; confidence has been reduced.")
-
-    if _opposed(moving_average_score, indicator_score) and min(abs(moving_average_score), abs(indicator_score)) >= 8:
-        conflict_count += 1
-        conflict_penalty += 10
-        warnings.append("Moving averages and indicators disagree; review signal quality before acting.")
-        if abs(moving_average_score) >= 18 and abs(indicator_score) >= 18:
-            severe_conflict = True
-
-    if direction != DIRECTION_NEUTRAL and "momentum_score" in breakdown and abs(momentum_score) <= 3:
-        conflict_count += 1
-        conflict_penalty += 5
-        warnings.append("Momentum is flat or weak for the selected trade direction.")
-
-    if direction != DIRECTION_NEUTRAL and "volatility_quality_score" in breakdown and volatility_quality_score <= -6:
-        conflict_count += 1
-        conflict_penalty += 6
-        warnings.append("Volatility quality is unsuitable for a clean trade setup.")
-
-    adx = indicators.get("adx")
-    if adx is not None and adx >= 25:
-        if direction == DIRECTION_BUY and trend_score < -8:
-            conflict_count += 1
-            conflict_penalty += 8
-            warnings.append("ADX confirms trend strength against the BUY direction.")
-        elif direction == DIRECTION_SELL and trend_score > 8:
-            conflict_count += 1
-            conflict_penalty += 8
-            warnings.append("ADX confirms trend strength against the SELL direction.")
-
-    stochastic_k = indicators.get("stochastic_k")
-    stochastic_d = indicators.get("stochastic_d")
-    if stochastic_k is not None and stochastic_d is not None:
-        if direction == DIRECTION_BUY and stochastic_k < stochastic_d:
-            conflict_count += 1
-            conflict_penalty += 5
-            warnings.append("Stochastic momentum diverges against the BUY setup.")
-        elif direction == DIRECTION_SELL and stochastic_k > stochastic_d:
-            conflict_count += 1
-            conflict_penalty += 5
-            warnings.append("Stochastic momentum diverges against the SELL setup.")
-
-    rsi = indicators.get("rsi")
-    late_entry_warning = False
-    if rsi is not None:
-        if direction == DIRECTION_BUY and rsi >= 70:
-            late_entry_warning = True
-            conflict_penalty += 6 if rsi < 78 else 10
-            warnings.append("RSI is overbought; avoid late BUY entries after an extended move.")
-        elif direction == DIRECTION_SELL and rsi <= 30:
-            late_entry_warning = True
-            conflict_penalty += 6 if rsi > 22 else 10
-            warnings.append("RSI is oversold; avoid late SELL entries after an extended move.")
-
-    if conflict_count >= 3:
-        severe_conflict = True
-
-    return {
-        "conflict_count": conflict_count,
-        "severe_conflict": severe_conflict,
-        "late_entry_warning": late_entry_warning,
-        "conflict_penalty": conflict_penalty,
-        "warnings": warnings,
-    }
-
-
-def _opposed(left: int, right: int) -> bool:
-    return (left > 0 and right < 0) or (left < 0 and right > 0)
-
-
-def _confidence_band(confidence: int) -> str:
-    if confidence >= 90:
-        return "INSTITUTIONAL_GRADE"
-    if confidence >= 80:
-        return "HIGH_CONVICTION"
-    if confidence >= 65:
-        return "MODERATE"
-    if confidence >= 50:
-        return "LOW"
-    return "AVOID"
-
-
-def _qa_status(status: str, confidence: int, qa_analysis: dict[str, Any]) -> str:
-    if status in {STATUS_NO_TRADE, STATUS_DATA_UNAVAILABLE} or qa_analysis["severe_conflict"] or confidence < 50:
-        return "FAIL"
-    if qa_analysis["conflict_count"] > 0 or confidence < 65:
-        return "REVIEW"
-    if qa_analysis["late_entry_warning"] and confidence < settings.signal_publish_confidence_threshold:
-        return "REVIEW"
-    return "PASS"
-
-
 def _risk_reward_score(risk_reward: str | float | int | None) -> int:
-    ratio = _risk_reward_number(risk_reward)
-    if ratio >= 2:
-        return 10
-    if ratio >= 1.5:
-        return 6
-    if ratio > 0:
-        return -4
-    return 0
+    return quality.risk_reward_score(risk_reward)
 
 
 def _risk_reward_number(risk_reward: str | float | int | None) -> float:
-    if risk_reward is None:
-        return 0.0
-    if isinstance(risk_reward, (float, int)):
-        return float(risk_reward)
-    if isinstance(risk_reward, str) and ":" in risk_reward:
-        try:
-            return float(risk_reward.split(":", 1)[1])
-        except ValueError:
-            return 0.0
-    try:
-        return float(risk_reward)
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def _quality_grade(confidence: int, status: str) -> str:
-    if confidence >= 90 and status == STATUS_ACTIVE:
-        return "A+"
-    if confidence >= 80 and status == STATUS_ACTIVE:
-        return "A"
-    if confidence >= 70 and status in {STATUS_ACTIVE, STATUS_WATCHLIST}:
-        return "B"
-    if confidence >= 60:
-        return "C"
-    return "D"
-
-
-def _publish_blockers(
-    status: str,
-    confidence: int,
-    data_available: bool,
-    severe_conflict: bool,
-    qa_status: str,
-    trade_levels: dict[str, float | str | None],
-    tradability: dict[str, Any],
-) -> list[str]:
-    blockers = []
-    threshold = settings.signal_publish_confidence_threshold
-    if not data_available:
-        blockers.append("Market data is unavailable for this signal.")
-    if status != STATUS_ACTIVE:
-        blockers.append("Only ACTIVE signals can be published.")
-    if confidence < threshold:
-        blockers.append(f"Confidence is below the publish threshold of {threshold}%.")
-    if severe_conflict:
-        blockers.append("Severe technical conflict detected; manual review required.")
-    if qa_status != "PASS":
-        blockers.append(f"QA status is {qa_status}; only PASS signals can be published.")
-    has_trade_plan = all(
-        trade_levels.get(key) is not None
-        for key in ("entry", "stop_loss", "take_profit_1", "take_profit_2")
-    )
-    if not has_trade_plan:
-        blockers.append("Trade plan is incomplete.")
-    if trade_levels.get("risk_reward") is None:
-        blockers.append("Risk/reward is unavailable.")
-    if tradability.get("tradable") is False:
-        blockers.append("Live broker price is not tradable.")
-    if tradability.get("live_bid") is None or tradability.get("live_ask") is None:
-        blockers.append("Live bid/ask is unavailable.")
-    if tradability.get("spread_status") == "TOO_WIDE":
-        blockers.append("Spread is too wide for safe publishing.")
-    if tradability.get("price_reconciliation_status") == "FAIL":
-        blockers.append("Signal entry is too far from live tradable price.")
-    return blockers
+    return quality.risk_reward_number(risk_reward)
 
 
 def _build_warnings(
@@ -611,3 +391,6 @@ def _price_precision(pair: str) -> int:
         return 3
     return 5
 
+
+def _spread_unit(pair: str) -> str:
+    return "points" if "XAU" in str(pair).upper().replace("/", "").replace("_", "") else "pips"

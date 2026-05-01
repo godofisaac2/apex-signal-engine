@@ -26,6 +26,9 @@ def _tradability(**overrides) -> dict:
         "live_mid": 100.0,
         "spread": 0.02,
         "spread_pips": 1.0,
+        "spread_points": None,
+        "spread_unit": "pips",
+        "normalized_spread": 1.0,
         "spread_status": "NORMAL",
         "price_reconciliation_status": "PASS",
         "price_deviation_pips": 0.0,
@@ -95,6 +98,9 @@ def test_buy_signal_structure_and_risk_reward_calculation() -> None:
         "live_mid",
         "spread",
         "spread_pips",
+        "spread_points",
+        "spread_unit",
+        "normalized_spread",
         "spread_status",
         "price_reconciliation_status",
         "price_deviation_pips",
@@ -402,6 +408,65 @@ def test_wide_spread_blocks_publishing(monkeypatch) -> None:
         technical_summary=_technical_summary(SUMMARY_STRONG_BUY),
     )
 
+    assert signal["publish_eligible"] is False
+    assert "Spread is too wide for safe publishing." in signal["publish_blockers"]
+
+
+def test_xauusd_spread_uses_points_and_matching_threshold(monkeypatch) -> None:
+    from app.core.config import settings
+    import app.services.signal_tradability_service as tradability_service
+
+    class FakeProvider:
+        latest_metadata = {
+            "XAUUSD": {
+                "bid": 2300.0,
+                "ask": 2304.0,
+                "spread": 4.0,
+                "broker_tick": True,
+                "tradable": True,
+                "source": "BROKER",
+            }
+        }
+
+        def get_latest_price(self, pair, timeframe="1h"):
+            return 2302.0
+
+    monkeypatch.setattr(settings, "max_spread_thresholds", {**settings.max_spread_thresholds, "XAUUSD": 50.0})
+    monkeypatch.setattr(tradability_service, "get_market_data_provider", lambda: FakeProvider())
+
+    result = tradability_service.assess_signal_tradability("XAUUSD", "1h", 2302.0)
+
+    assert result["spread_unit"] == "points"
+    assert result["spread_points"] == 40.0
+    assert result["spread_pips"] is None
+    assert result["normalized_spread"] == 40.0
+    assert result["spread_status"] == "NORMAL"
+    assert result["tradable"] is True
+
+
+def test_xauusd_wide_points_spread_blocks_publishing(monkeypatch) -> None:
+    monkeypatch.setattr(
+        signal_service,
+        "assess_signal_tradability",
+        lambda pair, timeframe, entry: _tradability(
+            spread_pips=None,
+            spread_points=300.0,
+            spread_unit="points",
+            normalized_spread=300.0,
+            spread_status="TOO_WIDE",
+        ),
+    )
+
+    signal = build_signal(
+        pair="XAUUSD",
+        timeframe="1h",
+        indicators=_indicators(price=2302.0, atr=2.0),
+        technical_summary=_technical_summary(SUMMARY_STRONG_BUY),
+    )
+
+    assert signal["spread_unit"] == "points"
+    assert signal["spread_points"] == 300.0
+    assert signal["spread_pips"] is None
     assert signal["publish_eligible"] is False
     assert "Spread is too wide for safe publishing." in signal["publish_blockers"]
 
