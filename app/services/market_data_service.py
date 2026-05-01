@@ -5,10 +5,12 @@ from typing import Any
 from app.core.config import settings
 from app.services.data_providers import (
     DEFAULT_CANDLE_LIMIT,
+    LIVE_PROVIDER_NOT_CONFIGURED,
     MIN_CANDLES_PER_SERIES,
     SUPPORTED_PAIRS,
     SUPPORTED_TIMEFRAMES,
     CsvMarketDataProvider,
+    LiveHttpMarketDataProvider,
     LiveMarketDataProviderStub,
     MarketDataValidationError,
     MockMarketDataProvider,
@@ -16,7 +18,7 @@ from app.services.data_providers import (
 )
 
 
-ACCEPTED_MARKET_DATA_MODES = {"mock", "csv", "live_stub"}
+ACCEPTED_MARKET_DATA_MODES = {"mock", "csv", "live_stub", "live"}
 
 
 def get_supported_pairs() -> list[str]:
@@ -37,10 +39,17 @@ def get_latest_price(pair: str, timeframe: str = "1h") -> float:
     return provider.get_latest_price(pair=pair, timeframe=timeframe)
 
 
-def get_market_data_provider() -> MockMarketDataProvider | CsvMarketDataProvider | LiveMarketDataProviderStub:
+def get_market_data_provider() -> MockMarketDataProvider | CsvMarketDataProvider | LiveMarketDataProviderStub | LiveHttpMarketDataProvider:
     mode = _normalized_mode()
     if mode == "csv":
         return CsvMarketDataProvider(settings.market_data_csv_path)
+    if mode == "live":
+        return LiveHttpMarketDataProvider(
+            provider_name=settings.live_data_provider_name,
+            base_url=settings.live_data_base_url,
+            api_key=settings.live_data_api_key,
+            auth_mode=settings.live_data_auth_mode,
+        )
     if mode == "live_stub":
         return LiveMarketDataProviderStub(settings.live_data_provider_name)
     return MockMarketDataProvider()
@@ -57,14 +66,28 @@ def get_market_data_status() -> dict[str, Any]:
     if invalid_mode:
         message = f"Unsupported MARKET_DATA_MODE '{configured_mode}'. Falling back to deterministic mock market data."
 
+    configured = _provider_configured(provider)
+    base_url_present = bool(getattr(settings, "live_data_base_url", None))
+    api_key_present = bool(getattr(settings, "live_data_api_key", None))
+    last_error = getattr(provider, "last_error", None)
+    live_ready = isinstance(provider, LiveHttpMarketDataProvider) and configured and validation["valid"]
+
+    if isinstance(provider, LiveHttpMarketDataProvider) and not configured:
+        message = LIVE_PROVIDER_NOT_CONFIGURED
+        last_error = LIVE_PROVIDER_NOT_CONFIGURED
+
     return {
         "mode": mode,
         "configured_mode": configured_mode,
         "provider": provider.__class__.__name__,
         "supported_pairs": get_supported_pairs(),
         "supported_timeframes": get_supported_timeframes(),
-        "live_ready": False,
+        "live_ready": live_ready,
+        "configured": configured,
+        "base_url_present": base_url_present,
+        "api_key_present": api_key_present,
         "message": message,
+        "last_error": last_error,
         "validation": validation,
     }
 
@@ -76,9 +99,31 @@ def _normalized_mode() -> str:
     return mode
 
 
-def _provider_validation_status(provider: MockMarketDataProvider | CsvMarketDataProvider | LiveMarketDataProviderStub) -> dict[str, Any]:
+def _provider_configured(
+    provider: MockMarketDataProvider | CsvMarketDataProvider | LiveMarketDataProviderStub | LiveHttpMarketDataProvider,
+) -> bool:
+    if isinstance(provider, LiveHttpMarketDataProvider):
+        return provider.configured
+    if isinstance(provider, LiveMarketDataProviderStub):
+        return False
+    if isinstance(provider, CsvMarketDataProvider):
+        return bool(provider.csv_path)
+    return True
+
+
+def _provider_validation_status(
+    provider: MockMarketDataProvider | CsvMarketDataProvider | LiveMarketDataProviderStub | LiveHttpMarketDataProvider,
+) -> dict[str, Any]:
     if isinstance(provider, LiveMarketDataProviderStub):
         return {"valid": False, "message": provider.message, "candle_count": 0}
+    if isinstance(provider, LiveHttpMarketDataProvider):
+        if not provider.configured:
+            return {"valid": False, "message": LIVE_PROVIDER_NOT_CONFIGURED, "candle_count": 0}
+        return {
+            "valid": True,
+            "message": "Live provider configured; candle validation runs on fetch.",
+            "candle_count": 0,
+        }
     try:
         candles = provider.get_candles(pair=SUPPORTED_PAIRS[0], timeframe="1h", limit=50)
         return validate_candle_data(candles, minimum=50)

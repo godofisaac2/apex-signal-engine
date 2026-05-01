@@ -23,6 +23,7 @@ class Settings(BaseModel):
     live_data_provider_name: str = "unconfigured"
     live_data_api_key: Optional[str] = None
     live_data_base_url: Optional[str] = None
+    live_data_auth_mode: str = "bearer"
 
 
 def _load_settings() -> Settings:
@@ -41,6 +42,7 @@ def _load_settings() -> Settings:
         live_data_provider_name=os.getenv("LIVE_DATA_PROVIDER_NAME", "unconfigured"),
         live_data_api_key=os.getenv("LIVE_DATA_API_KEY"),
         live_data_base_url=os.getenv("LIVE_DATA_BASE_URL"),
+        live_data_auth_mode=os.getenv("LIVE_DATA_AUTH_MODE", "bearer").lower(),
     )
 
 
