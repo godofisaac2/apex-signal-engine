@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel
 
@@ -18,6 +18,8 @@ class SignalHistoryRecord(BaseModel):
     signal_strength: str
     confidence: int
     quality_grade: str
+    confidence_band: str = "AVOID"
+    qa_status: str = "REVIEW"
     status: str
     publish_eligible: bool
     outcome_status: str
@@ -65,5 +67,11 @@ class HistoryPerformanceResponse(BaseModel):
     by_pair: Dict[str, HistorySummaryBucket]
     by_timeframe: Dict[str, HistorySummaryBucket]
     by_direction: Dict[str, HistorySummaryBucket]
+    by_confidence_band: Dict[str, HistorySummaryBucket]
+    by_qa_status: Dict[str, HistorySummaryBucket]
+    by_publish_eligible: Dict[str, HistorySummaryBucket]
+    by_signal_strength: Dict[str, HistorySummaryBucket]
     by_quality_grade: Dict[str, HistorySummaryBucket]
+    recent_outcomes: List[Dict[str, Any]]
+    grade_distribution: Dict[str, int]
     disclaimer: str = HISTORY_PERFORMANCE_DISCLAIMER

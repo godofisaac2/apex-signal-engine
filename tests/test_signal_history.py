@@ -23,7 +23,13 @@ PERFORMANCE_KEYS = {
     "by_pair",
     "by_timeframe",
     "by_direction",
+    "by_confidence_band",
+    "by_qa_status",
+    "by_publish_eligible",
+    "by_signal_strength",
     "by_quality_grade",
+    "recent_outcomes",
+    "grade_distribution",
     "disclaimer",
 }
 
@@ -43,6 +49,8 @@ def test_generated_signals_are_recorded_in_history() -> None:
         "direction",
         "signal_strength",
         "confidence",
+        "confidence_band",
+        "qa_status",
         "quality_grade",
         "status",
         "publish_eligible",
@@ -78,7 +86,11 @@ def test_history_performance_endpoint_returns_expected_keys() -> None:
     assert payload["by_pair"]
     assert payload["by_timeframe"]
     assert payload["by_direction"]
+    assert payload["by_confidence_band"]
+    assert payload["by_qa_status"]
     assert payload["by_quality_grade"]
+    assert isinstance(payload["recent_outcomes"], list)
+    assert isinstance(payload["grade_distribution"], dict)
     assert payload["disclaimer"] == HISTORY_PERFORMANCE_DISCLAIMER
 
 

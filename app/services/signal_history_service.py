@@ -7,7 +7,7 @@ from app.schemas.history import HISTORY_PERFORMANCE_DISCLAIMER
 
 
 OUTCOME_WIN_STATUSES = {"TP1_HIT", "TP2_HIT"}
-OUTCOME_LOSS_STATUSES = {"STOP_LOSS_HIT"}
+OUTCOME_LOSS_STATUSES = {"STOP_LOSS_HIT", "SL_HIT"}
 OUTCOME_OPEN_STATUS = "OPEN"
 
 _SIGNAL_HISTORY_STORE: dict[str, dict[str, Any]] = {}
@@ -32,6 +32,8 @@ def record_signal_history(signal: dict[str, Any]) -> Optional[dict[str, Any]]:
         "signal_strength": signal.get("signal_strength") or existing.get("signal_strength") or "NEUTRAL",
         "confidence": int(signal.get("confidence") or existing.get("confidence") or 0),
         "quality_grade": signal.get("quality_grade") or existing.get("quality_grade") or "D",
+        "confidence_band": signal.get("confidence_band") or existing.get("confidence_band") or _confidence_band(signal.get("confidence") or existing.get("confidence") or 0),
+        "qa_status": signal.get("qa_status") or existing.get("qa_status") or "REVIEW",
         "status": signal.get("status") or existing.get("status") or "NO_TRADE",
         "publish_eligible": bool(signal.get("publish_eligible", existing.get("publish_eligible", False))),
         "outcome_status": signal.get("outcome_status") or existing.get("outcome_status") or _default_outcome(signal),
@@ -115,7 +117,13 @@ def get_history_performance() -> dict[str, Any]:
         "by_pair": _bucket(records, "pair"),
         "by_timeframe": _bucket(records, "timeframe"),
         "by_direction": _bucket(records, "direction"),
+        "by_confidence_band": _bucket(records, "confidence_band"),
+        "by_qa_status": _bucket(records, "qa_status"),
+        "by_publish_eligible": _bucket(records, "publish_eligible"),
+        "by_signal_strength": _bucket(records, "signal_strength"),
         "by_quality_grade": _bucket(records, "quality_grade"),
+        "recent_outcomes": sorted(records, key=lambda item: item["updated_at"], reverse=True)[:10],
+        "grade_distribution": _counts(records, "quality_grade"),
         "disclaimer": HISTORY_PERFORMANCE_DISCLAIMER,
     }
 
@@ -130,6 +138,11 @@ def _bucket(records: list[dict[str, Any]], key: str) -> dict[str, dict[str, Any]
         value: _summarize([record for record in records if str(record.get(key) or "UNKNOWN") == value])
         for value in values
     }
+
+
+def _counts(records: list[dict[str, Any]], key: str) -> dict[str, int]:
+    values = sorted({str(record.get(key) or "UNKNOWN") for record in records})
+    return {value: sum(1 for record in records if str(record.get(key) or "UNKNOWN") == value) for value in values}
 
 
 def _summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -158,6 +171,19 @@ def _summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _default_outcome(signal: dict[str, Any]) -> str:
     return "NO_TRADE" if signal.get("status") == "NO_TRADE" else "OPEN"
+
+
+def _confidence_band(confidence: int) -> str:
+    confidence = int(confidence or 0)
+    if confidence >= 90:
+        return "INSTITUTIONAL_GRADE"
+    if confidence >= 80:
+        return "HIGH_CONVICTION"
+    if confidence >= 65:
+        return "MODERATE"
+    if confidence >= 50:
+        return "LOW"
+    return "AVOID"
 
 
 def _warnings(value: Any) -> list[str]:

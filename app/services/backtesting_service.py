@@ -5,7 +5,8 @@ from typing import Any, Optional
 import pandas as pd
 
 from app.services.indicator_service import calculate_indicators
-from app.services.market_data_service import MIN_CANDLES_PER_SERIES, SUPPORTED_PAIRS, SUPPORTED_TIMEFRAMES, get_candles
+from app.core.config import settings
+from app.services.market_data_service import MIN_CANDLES_PER_SERIES, SUPPORTED_PAIRS, SUPPORTED_TIMEFRAMES, get_candles, get_market_data_provider
 from app.services.outcome_service import OUTCOME_EXPIRED, OUTCOME_NO_TRADE, OUTCOME_STOP_LOSS_HIT, OUTCOME_TP1_HIT, OUTCOME_TP2_HIT
 from app.services.signal_service import (
     DIRECTION_BUY,
@@ -35,6 +36,11 @@ def run_backtest(
     pair: Optional[str] = None,
     timeframe: str = "1h",
     periods: int = 250,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    strategy: Optional[str] = None,
+    initial_balance: Optional[float] = None,
+    risk_per_trade: Optional[float] = None,
     min_confidence: Optional[int] = None,
     direction: Optional[str] = None,
     include_no_trade: bool = False,
@@ -47,22 +53,29 @@ def run_backtest(
     normalized_min_confidence = _validate_min_confidence(min_confidence)
 
     all_results: list[dict[str, Any]] = []
+    candle_counts: dict[str, int] = {}
     for backtest_pair in normalized_pairs:
-        all_results.extend(
-            _simulate_pair(
-                pair=backtest_pair,
-                timeframe=normalized_timeframe,
-                periods=periods,
-                min_confidence=normalized_min_confidence,
-                direction=normalized_direction,
-                include_no_trade=include_no_trade,
-            )
+        pair_results, candle_count = _simulate_pair(
+            pair=backtest_pair,
+            timeframe=normalized_timeframe,
+            periods=periods,
+            start_date=start_date,
+            end_date=end_date,
+            min_confidence=normalized_min_confidence,
+            direction=normalized_direction,
+            include_no_trade=include_no_trade,
         )
+        candle_counts[backtest_pair] = candle_count
+        all_results.extend(pair_results)
 
     return _build_response(
         pair=normalized_pairs[0] if pair else "ALL",
         timeframe=normalized_timeframe,
         periods=periods,
+        candle_count=sum(candle_counts.values()),
+        strategy=strategy or "apex_signal_rules",
+        initial_balance=float(initial_balance if initial_balance is not None else 10_000),
+        risk_per_trade=float(risk_per_trade if risk_per_trade is not None else 100),
         results=all_results,
     )
 
@@ -75,14 +88,17 @@ def _simulate_pair(
     pair: str,
     timeframe: str,
     periods: int,
+    start_date: Optional[str],
+    end_date: Optional[str],
     min_confidence: Optional[int],
     direction: Optional[str],
     include_no_trade: bool,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], int]:
     candle_limit = min(periods, MIN_CANDLES_PER_SERIES)
     candles = get_candles(pair=pair, timeframe=timeframe, limit=candle_limit)
+    candles = _filter_candles_by_date(candles, start_date=start_date, end_date=end_date)
     if len(candles) <= MIN_SIGNAL_HISTORY + LOOKAHEAD_CANDLES:
-        return []
+        return [], len(candles)
 
     results = []
     final_signal_index = len(candles) - LOOKAHEAD_CANDLES - 1
@@ -107,7 +123,7 @@ def _simulate_pair(
             }
         )
 
-    return results
+    return results, len(candles)
 
 
 def _build_historical_signal(pair: str, timeframe: str, history: list[dict[str, Any]]) -> dict[str, Any]:
@@ -154,7 +170,16 @@ def _evaluate_future_outcome(signal: dict[str, Any], future_candles: list[dict[s
     return OUTCOME_EXPIRED
 
 
-def _build_response(pair: str, timeframe: str, periods: int, results: list[dict[str, Any]]) -> dict[str, Any]:
+def _build_response(
+    pair: str,
+    timeframe: str,
+    periods: int,
+    candle_count: int,
+    strategy: str,
+    initial_balance: float,
+    risk_per_trade: float,
+    results: list[dict[str, Any]],
+) -> dict[str, Any]:
     summary = _summarize_results(results)
     by_pair = {
         bucket_pair: _summarize_results([item for item in results if item["signal"]["pair"] == bucket_pair])
@@ -164,15 +189,29 @@ def _build_response(pair: str, timeframe: str, periods: int, results: list[dict[
         timeframe: _summarize_results([item for item in results if item["signal"]["timeframe"] == timeframe])
     }
 
+    equity_curve = _equity_curve(results, initial_balance=initial_balance, risk_per_trade=risk_per_trade)
+    trades = [_sample_trade(item["signal"], item) for item in results]
+
     return {
         "pair": pair,
         "timeframe": timeframe,
         "periods": periods,
+        "data_source": _data_source(),
+        "fallback": False,
+        "candle_count": candle_count,
+        "strategy": strategy,
+        "initial_balance": initial_balance,
+        "risk_per_trade": risk_per_trade,
+        "net_pnl": round(equity_curve[-1] - initial_balance, 2) if equity_curve else 0.0,
         **summary,
         "max_drawdown": _max_drawdown(results),
+        "average_risk_reward": _average_risk_reward(results),
+        "expectancy": _expectancy(results),
+        "equity_curve": equity_curve,
+        "trades": trades,
         "by_pair": by_pair,
         "by_timeframe": by_timeframe,
-        "sample_trades": [_sample_trade(item["signal"]) for item in results[:20]],
+        "sample_trades": trades[:20],
         "disclaimer": BACKTEST_DISCLAIMER,
     }
 
@@ -191,19 +230,23 @@ def _summarize_results(results: list[dict[str, Any]]) -> dict[str, Any]:
 
     return {
         "total_signals": total,
+        "total_trades": total,
         "active_signals": active,
         "watchlist_signals": watchlist,
         "no_trade_count": no_trade,
         "wins": wins,
+        "winning_trades": wins,
         "losses": losses,
+        "losing_trades": losses,
         "expired": expired,
         "win_rate": round((wins / (wins + losses)) * 100, 2) if wins + losses else 0.0,
+        "loss_rate": round((losses / (wins + losses)) * 100, 2) if wins + losses else 0.0,
         "average_confidence": round(sum(confidence_values) / len(confidence_values), 2) if confidence_values else 0.0,
         "profit_factor": round(gross_profit / gross_loss, 2) if gross_loss else round(gross_profit, 2),
     }
 
 
-def _sample_trade(signal: dict[str, Any]) -> dict[str, Any]:
+def _sample_trade(signal: dict[str, Any], result: dict[str, Any] | None = None) -> dict[str, Any]:
     return {
         "signal_id": signal["signal_id"],
         "pair": signal["pair"],
@@ -214,6 +257,8 @@ def _sample_trade(signal: dict[str, Any]) -> dict[str, Any]:
         "take_profit_1": signal["take_profit_1"],
         "take_profit_2": signal["take_profit_2"],
         "outcome_status": signal["outcome_status"],
+        "r_multiple": result["r_multiple"] if result else None,
+        "pnl": result.get("pnl") if result else None,
     }
 
 
@@ -236,6 +281,47 @@ def _max_drawdown(results: list[dict[str, Any]]) -> float:
         peak = max(peak, equity)
         max_drawdown = min(max_drawdown, equity - peak)
     return round(abs(max_drawdown), 2)
+
+
+def _equity_curve(results: list[dict[str, Any]], initial_balance: float, risk_per_trade: float) -> list[float]:
+    equity = initial_balance
+    curve = [round(equity, 2)]
+    for item in results:
+        pnl = float(item["r_multiple"]) * risk_per_trade
+        item["pnl"] = round(pnl, 2)
+        equity += pnl
+        curve.append(round(equity, 2))
+    return curve
+
+
+def _average_risk_reward(results: list[dict[str, Any]]) -> float:
+    values = [abs(float(item["r_multiple"])) for item in results if item["r_multiple"] > 0]
+    return round(sum(values) / len(values), 2) if values else 0.0
+
+
+def _expectancy(results: list[dict[str, Any]]) -> float:
+    if not results:
+        return 0.0
+    return round(sum(float(item["r_multiple"]) for item in results) / len(results), 3)
+
+
+def _data_source() -> str:
+    provider = get_market_data_provider()
+    return f"{settings.market_data_mode}:{provider.__class__.__name__}"
+
+
+def _filter_candles_by_date(
+    candles: list[dict[str, Any]],
+    start_date: Optional[str],
+    end_date: Optional[str],
+) -> list[dict[str, Any]]:
+    if not start_date and not end_date:
+        return candles
+    return [
+        candle for candle in candles
+        if (not start_date or str(candle.get("timestamp", "")) >= start_date)
+        and (not end_date or str(candle.get("timestamp", "")) <= end_date)
+    ]
 
 
 def _resolve_pairs(pair: Optional[str]) -> list[str]:

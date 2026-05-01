@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 
+import app.services.backtesting_service as backtesting_service
 from app.main import app
 from app.services.backtesting_service import BACKTEST_DISCLAIMER
 
@@ -11,17 +12,32 @@ EXPECTED_BACKTEST_KEYS = {
     "pair",
     "timeframe",
     "periods",
+    "data_source",
+    "fallback",
+    "candle_count",
+    "strategy",
+    "initial_balance",
+    "risk_per_trade",
+    "net_pnl",
     "total_signals",
+    "total_trades",
     "active_signals",
     "watchlist_signals",
     "no_trade_count",
     "wins",
+    "winning_trades",
     "losses",
+    "losing_trades",
+    "loss_rate",
     "expired",
     "win_rate",
     "average_confidence",
     "profit_factor",
     "max_drawdown",
+    "average_risk_reward",
+    "expectancy",
+    "equity_curve",
+    "trades",
     "by_pair",
     "by_timeframe",
     "sample_trades",
@@ -42,7 +58,13 @@ def test_backtest_endpoint_returns_expected_response_shape() -> None:
     assert payload["timeframe"] == "1h"
     assert payload["periods"] == 250
     assert "total_signals" in payload
+    assert payload["data_source"]
+    assert payload["fallback"] is False
+    assert isinstance(payload["candle_count"], int)
     assert isinstance(payload["win_rate"], (int, float))
+    assert isinstance(payload["net_pnl"], (int, float))
+    assert isinstance(payload["equity_curve"], list)
+    assert isinstance(payload["trades"], list)
     assert isinstance(payload["sample_trades"], list)
     assert payload["disclaimer"] == BACKTEST_DISCLAIMER
 
@@ -64,6 +86,8 @@ def test_backtest_sample_trade_shape_when_results_exist() -> None:
         "take_profit_1",
         "take_profit_2",
         "outcome_status",
+        "r_multiple",
+        "pnl",
     }
 
 
@@ -98,3 +122,29 @@ def test_backtest_rejects_invalid_direction() -> None:
 
     assert response.status_code == 400
     assert "direction must be BUY or SELL" in response.json()["detail"]
+
+
+def test_backtest_uses_provider_candles(monkeypatch) -> None:
+    calls = []
+
+    def fake_candles(pair: str, timeframe: str, limit: int):
+        calls.append((pair, timeframe, limit))
+        return [
+            {
+                "timestamp": f"2026-01-01T00:{i:02d}:00+00:00",
+                "open": 1.0 + i * 0.001,
+                "high": 1.002 + i * 0.001,
+                "low": 0.999 + i * 0.001,
+                "close": 1.001 + i * 0.001,
+            }
+            for i in range(120)
+        ]
+
+    monkeypatch.setattr(backtesting_service, "get_candles", fake_candles)
+
+    payload = backtesting_service.run_backtest(pair="EURUSD", timeframe="1h", periods=120)
+
+    assert calls == [("EURUSD", "1h", 120)]
+    assert payload["data_source"]
+    assert payload["fallback"] is False
+    assert payload["candle_count"] == 120
