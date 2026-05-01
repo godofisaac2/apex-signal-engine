@@ -10,7 +10,7 @@ from app.services.signal_service import (
     STATUS_WATCHLIST,
     build_signal,
 )
-from app.services.technical_summary_service import SUMMARY_NEUTRAL, SUMMARY_STRONG_BUY, SUMMARY_STRONG_SELL
+from app.services.technical_summary_service import SUMMARY_BUY, SUMMARY_NEUTRAL, SUMMARY_STRONG_BUY, SUMMARY_STRONG_SELL
 from app.services.market_data_service import SUPPORTED_PAIRS, SUPPORTED_TIMEFRAMES
 
 
@@ -66,6 +66,12 @@ def test_buy_signal_structure_and_risk_reward_calculation() -> None:
         "publish_eligible",
         "warnings",
         "data_available",
+        "qa_status",
+        "conflict_count",
+        "severe_conflict",
+        "late_entry_warning",
+        "confidence_band",
+        "publish_blockers",
     }
     assert signal["direction"] == DIRECTION_BUY
     assert signal["status"] == STATUS_ACTIVE
@@ -78,6 +84,9 @@ def test_buy_signal_structure_and_risk_reward_calculation() -> None:
     assert signal["confidence"] == 85
     assert signal["quality_grade"] == "A"
     assert signal["publish_eligible"] is True
+    assert signal["qa_status"] == "PASS"
+    assert signal["confidence_band"] == "HIGH_CONVICTION"
+    assert signal["publish_blockers"] == []
     assert signal["warnings"]
     assert set(signal["scoring_breakdown"]) == {
         "trend_score",
@@ -86,6 +95,7 @@ def test_buy_signal_structure_and_risk_reward_calculation() -> None:
         "momentum_score",
         "volatility_quality_score",
         "risk_reward_score",
+        "conflict_penalty",
         "combined_score",
     }
 
@@ -124,6 +134,8 @@ def test_neutral_signal_is_not_active_trade() -> None:
     assert signal["take_profit_2"] is None
     assert signal["risk_reward"] is None
     assert signal["publish_eligible"] is False
+    assert signal["qa_status"] == "FAIL"
+    assert signal["publish_blockers"]
     assert "No trade recommended due to neutral confluence." in signal["warnings"]
 
 
@@ -138,7 +150,16 @@ def test_signals_endpoint_returns_signal_collection() -> None:
     assert payload["signals"][0]["status"] in {STATUS_ACTIVE, STATUS_WATCHLIST, STATUS_NO_TRADE}
     assert isinstance(payload["signals"][0]["confidence"], int)
     assert 0 <= payload["signals"][0]["confidence"] <= 100
-    for field in ("outcome_status", "scoring_breakdown", "quality_grade", "publish_eligible", "warnings"):
+    for field in (
+        "outcome_status",
+        "scoring_breakdown",
+        "quality_grade",
+        "publish_eligible",
+        "warnings",
+        "qa_status",
+        "confidence_band",
+        "publish_blockers",
+    ):
         assert field in payload["signals"][0]
 
 
@@ -176,8 +197,105 @@ def test_publish_eligibility_is_reserved_for_high_quality_active_signals() -> No
     eligible = [signal for signal in signals if signal["publish_eligible"]]
     assert eligible
     assert all(signal["status"] == STATUS_ACTIVE for signal in eligible)
-    assert all(signal["confidence"] >= 75 for signal in eligible)
+    assert all(signal["confidence"] >= 80 for signal in eligible)
     assert all(signal["signal_strength"] in {"STRONG_BUY", "STRONG_SELL"} for signal in eligible)
+
+
+def test_conflicting_signal_gets_lower_confidence_than_aligned_signal() -> None:
+    aligned = build_signal(
+        pair="EURUSD",
+        timeframe="1h",
+        indicators={**_indicators(), "adx": 28, "rsi": 58, "stochastic_k": 64, "stochastic_d": 45},
+        technical_summary={
+            **_technical_summary(SUMMARY_STRONG_BUY),
+            "confidence": 88,
+            "scoring_breakdown": {
+                "trend_score": 20,
+                "moving_average_score": 22,
+                "indicator_score": 18,
+                "momentum_score": 12,
+                "volatility_quality_score": 6,
+                "combined_score": 78,
+            },
+        },
+    )
+    conflicted = build_signal(
+        pair="EURUSD",
+        timeframe="1h",
+        indicators={**_indicators(), "adx": 30, "rsi": 55, "stochastic_k": 35, "stochastic_d": 60},
+        technical_summary={
+            **_technical_summary(SUMMARY_STRONG_BUY),
+            "confidence": 88,
+            "scoring_breakdown": {
+                "trend_score": -18,
+                "moving_average_score": 22,
+                "indicator_score": -20,
+                "momentum_score": 2,
+                "volatility_quality_score": 6,
+                "combined_score": 48,
+            },
+        },
+    )
+
+    assert conflicted["confidence"] < aligned["confidence"]
+    assert conflicted["conflict_count"] > aligned["conflict_count"]
+    assert conflicted["qa_status"] in {"REVIEW", "FAIL"}
+
+
+def test_severe_conflict_blocks_publishing() -> None:
+    signal = build_signal(
+        pair="EURUSD",
+        timeframe="1h",
+        indicators={**_indicators(), "adx": 32, "rsi": 52, "stochastic_k": 30, "stochastic_d": 70},
+        technical_summary={
+            **_technical_summary(SUMMARY_STRONG_BUY),
+            "confidence": 90,
+            "scoring_breakdown": {
+                "trend_score": -22,
+                "moving_average_score": 24,
+                "indicator_score": -24,
+                "momentum_score": 1,
+                "volatility_quality_score": 6,
+                "combined_score": 40,
+            },
+        },
+    )
+
+    assert signal["severe_conflict"] is True
+    assert signal["publish_eligible"] is False
+    assert any("Severe technical conflict" in blocker for blocker in signal["publish_blockers"])
+
+
+def test_late_entry_warning_reduces_confidence_without_always_blocking() -> None:
+    plain = build_signal(
+        pair="EURUSD",
+        timeframe="1h",
+        indicators={**_indicators(), "rsi": 58},
+        technical_summary={**_technical_summary(SUMMARY_BUY), "confidence": 72},
+    )
+    late = build_signal(
+        pair="EURUSD",
+        timeframe="1h",
+        indicators={**_indicators(), "rsi": 74},
+        technical_summary={**_technical_summary(SUMMARY_BUY), "confidence": 72},
+    )
+
+    assert late["late_entry_warning"] is True
+    assert late["confidence"] < plain["confidence"]
+    assert late["severe_conflict"] is False
+    assert any("overbought" in warning for warning in late["warnings"])
+
+
+def test_publish_blockers_are_populated_when_not_publish_eligible() -> None:
+    signal = build_signal(
+        pair="EURUSD",
+        timeframe="1h",
+        indicators=_indicators(price=100.0, atr=2.0),
+        technical_summary=_technical_summary(SUMMARY_BUY),
+    )
+
+    assert signal["publish_eligible"] is False
+    assert signal["publish_blockers"]
 
 
 def test_signal_lookup_endpoint_returns_signal_by_id() -> None:

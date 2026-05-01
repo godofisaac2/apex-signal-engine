@@ -29,6 +29,7 @@ class Settings(BaseModel):
     max_price_deviation_pips: float = 3.0
     apex_data_base_url: str = "http://127.0.0.1:8000"
     apex_data_timeout_seconds: float = 15.0
+    signal_publish_confidence_threshold: int = 80
 
 
 def _load_settings() -> Settings:
@@ -59,6 +60,7 @@ def _load_settings() -> Settings:
         max_price_deviation_pips=float(os.getenv("MAX_PRICE_DEVIATION_PIPS", "3")),
         apex_data_base_url=os.getenv("APEX_DATA_BASE_URL", "http://127.0.0.1:8000"),
         apex_data_timeout_seconds=float(os.getenv("APEX_DATA_TIMEOUT_SECONDS", "15")),
+        signal_publish_confidence_threshold=int(os.getenv("SIGNAL_PUBLISH_CONFIDENCE_THRESHOLD", "80")),
     )
 
 

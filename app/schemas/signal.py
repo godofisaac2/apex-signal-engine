@@ -26,6 +26,12 @@ class SignalResponse(BaseModel):
     scoring_breakdown: Dict[str, int]
     quality_grade: str
     publish_eligible: bool
+    qa_status: str
+    conflict_count: int
+    severe_conflict: bool
+    late_entry_warning: bool
+    confidence_band: str
+    publish_blockers: List[str]
     warnings: List[str]
     data_available: bool = True
     price_reconciliation_status: Optional[str] = None

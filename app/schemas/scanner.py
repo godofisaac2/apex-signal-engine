@@ -13,6 +13,10 @@ class ScannerItem(BaseModel):
     price: Optional[float]
     risk_level: str
     status: str
+    confidence_band: str
+    qa_status: str
+    publish_eligible: bool
+    quality_grade: str
     data_available: bool = True
 
 

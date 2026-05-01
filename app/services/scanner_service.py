@@ -31,7 +31,15 @@ def scan_market(
         for signal in signal_data
         if _matches_filters(signal, normalized_direction, confidence_threshold)
     ]
-    opportunities.sort(key=lambda item: (item["confidence"], item["pair"]), reverse=True)
+    opportunities.sort(
+        key=lambda item: (
+            bool(item["publish_eligible"]),
+            item["confidence"],
+            _quality_rank(item["quality_grade"]),
+            item["pair"],
+        ),
+        reverse=True,
+    )
 
     return {
         "timeframe": timeframe,
@@ -55,6 +63,10 @@ def _scanner_item(signal: dict[str, Any]) -> dict[str, Any]:
         "price": signal["price"],
         "risk_level": _risk_level(signal),
         "status": signal["status"],
+        "confidence_band": signal.get("confidence_band", _confidence_band(signal["confidence"])),
+        "qa_status": signal.get("qa_status", "REVIEW"),
+        "publish_eligible": bool(signal.get("publish_eligible", False)),
+        "quality_grade": signal.get("quality_grade", "D"),
         "data_available": bool(signal.get("data_available", True)),
     }
 
@@ -119,3 +131,19 @@ def _risk_reward_number(risk_reward: str | float | int | None) -> float:
         return float(risk_reward)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _confidence_band(confidence: int) -> str:
+    if confidence >= 90:
+        return "INSTITUTIONAL_GRADE"
+    if confidence >= 80:
+        return "HIGH_CONVICTION"
+    if confidence >= 65:
+        return "MODERATE"
+    if confidence >= 50:
+        return "LOW"
+    return "AVOID"
+
+
+def _quality_rank(quality_grade: str) -> int:
+    return {"A+": 5, "A": 4, "B": 3, "C": 2, "D": 1}.get(quality_grade, 0)

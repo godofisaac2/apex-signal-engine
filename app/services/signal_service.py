@@ -130,10 +130,17 @@ def build_data_unavailable_signal(pair: str, timeframe: str, error: str) -> dict
             "momentum_score": 0,
             "volatility_quality_score": 0,
             "risk_reward_score": 0,
+            "conflict_penalty": 0,
             "combined_score": 0,
         },
         "quality_grade": "D",
         "publish_eligible": False,
+        "qa_status": "FAIL",
+        "conflict_count": 0,
+        "severe_conflict": True,
+        "late_entry_warning": False,
+        "confidence_band": "AVOID",
+        "publish_blockers": ["Data unavailable from Apex candle provider."],
         "warnings": [reason],
         "data_available": False,
     }
@@ -157,8 +164,30 @@ def build_signal(
         atr=atr,
         precision=_price_precision(pair),
     )
-    scoring_breakdown = _build_scoring_breakdown(technical_summary, trade_levels)
-    confidence = _confidence_from_summary(overall_summary, technical_summary)
+    qa_analysis = _analyze_signal_quality(direction, technical_summary, indicators)
+    scoring_breakdown = _build_scoring_breakdown(
+        technical_summary,
+        trade_levels,
+        conflict_penalty=-qa_analysis["conflict_penalty"],
+    )
+    confidence = _calibrated_confidence(
+        overall_summary=overall_summary,
+        technical_summary=technical_summary,
+        status=status,
+        conflict_penalty=qa_analysis["conflict_penalty"],
+        severe_conflict=qa_analysis["severe_conflict"],
+        conflict_count=qa_analysis["conflict_count"],
+        late_entry_warning=qa_analysis["late_entry_warning"],
+    )
+    publish_blockers = _publish_blockers(
+        status=status,
+        confidence=confidence,
+        data_available=True,
+        severe_conflict=qa_analysis["severe_conflict"],
+        trade_levels=trade_levels,
+    )
+    warnings = _build_warnings(status, overall_summary, confidence, indicators, trade_levels)
+    warnings.extend(qa_analysis["warnings"])
 
     signal = {
         "signal_id": _build_signal_id(pair, timeframe, indicators["calculated_timestamp"]),
@@ -179,8 +208,14 @@ def build_signal(
         "outcome_status": _default_outcome_status(status),
         "scoring_breakdown": scoring_breakdown,
         "quality_grade": _quality_grade(confidence, status),
-        "publish_eligible": _publish_eligible(status, overall_summary, confidence, trade_levels),
-        "warnings": _build_warnings(status, overall_summary, confidence, indicators, trade_levels),
+        "publish_eligible": not publish_blockers,
+        "qa_status": _qa_status(status, confidence, qa_analysis),
+        "conflict_count": qa_analysis["conflict_count"],
+        "severe_conflict": qa_analysis["severe_conflict"],
+        "late_entry_warning": qa_analysis["late_entry_warning"],
+        "confidence_band": _confidence_band(confidence),
+        "publish_blockers": publish_blockers,
+        "warnings": _unique_messages(warnings),
         "data_available": True,
     }
     if settings.enable_price_reconciliation:
@@ -265,6 +300,7 @@ def _confidence_from_summary(summary: str, technical_summary: dict[str, Any] | N
 def _build_scoring_breakdown(
     technical_summary: dict[str, Any],
     trade_levels: dict[str, float | str | None],
+    conflict_penalty: int = 0,
 ) -> dict[str, int]:
     technical_breakdown = technical_summary.get("scoring_breakdown", {})
     risk_reward_score = _risk_reward_score(trade_levels.get("risk_reward"))
@@ -276,8 +312,135 @@ def _build_scoring_breakdown(
         "momentum_score": int(technical_breakdown.get("momentum_score", 0)),
         "volatility_quality_score": int(technical_breakdown.get("volatility_quality_score", 0)),
         "risk_reward_score": risk_reward_score,
-        "combined_score": combined_score + risk_reward_score,
+        "conflict_penalty": int(conflict_penalty),
+        "combined_score": combined_score + risk_reward_score + int(conflict_penalty),
     }
+
+
+def _calibrated_confidence(
+    overall_summary: str,
+    technical_summary: dict[str, Any],
+    status: str,
+    conflict_penalty: int,
+    severe_conflict: bool,
+    conflict_count: int,
+    late_entry_warning: bool,
+) -> int:
+    confidence = _confidence_from_summary(overall_summary, technical_summary)
+    confidence -= conflict_penalty
+    if late_entry_warning:
+        confidence -= 4
+    if conflict_count >= 2:
+        confidence = min(confidence, 78)
+    if severe_conflict:
+        confidence = min(confidence, 64)
+    if status == STATUS_NO_TRADE:
+        confidence = min(confidence, 50)
+    return max(0, min(100, int(round(confidence))))
+
+
+def _analyze_signal_quality(
+    direction: str,
+    technical_summary: dict[str, Any],
+    indicators: dict[str, Any],
+) -> dict[str, Any]:
+    breakdown = technical_summary.get("scoring_breakdown", {})
+    trend_score = int(breakdown.get("trend_score", 0))
+    moving_average_score = int(breakdown.get("moving_average_score", 0))
+    indicator_score = int(breakdown.get("indicator_score", 0))
+    momentum_score = int(breakdown.get("momentum_score", 0))
+
+    conflict_count = 0
+    severe_conflict = False
+    conflict_penalty = 0
+    warnings: list[str] = []
+
+    if _opposed(trend_score, moving_average_score) and min(abs(trend_score), abs(moving_average_score)) >= 8:
+        conflict_count += 1
+        conflict_penalty += 8
+        warnings.append("Trend and moving average signals conflict; confidence has been reduced.")
+
+    if _opposed(moving_average_score, indicator_score) and min(abs(moving_average_score), abs(indicator_score)) >= 8:
+        conflict_count += 1
+        conflict_penalty += 10
+        warnings.append("Moving averages and indicators disagree; review signal quality before acting.")
+        if abs(moving_average_score) >= 18 and abs(indicator_score) >= 18:
+            severe_conflict = True
+
+    if direction != DIRECTION_NEUTRAL and "momentum_score" in breakdown and abs(momentum_score) <= 3:
+        conflict_count += 1
+        conflict_penalty += 5
+        warnings.append("Momentum is flat or weak for the selected trade direction.")
+
+    adx = indicators.get("adx")
+    if adx is not None and adx >= 25:
+        if direction == DIRECTION_BUY and trend_score < -8:
+            conflict_count += 1
+            conflict_penalty += 8
+            warnings.append("ADX confirms trend strength against the BUY direction.")
+        elif direction == DIRECTION_SELL and trend_score > 8:
+            conflict_count += 1
+            conflict_penalty += 8
+            warnings.append("ADX confirms trend strength against the SELL direction.")
+
+    stochastic_k = indicators.get("stochastic_k")
+    stochastic_d = indicators.get("stochastic_d")
+    if stochastic_k is not None and stochastic_d is not None:
+        if direction == DIRECTION_BUY and stochastic_k < stochastic_d:
+            conflict_count += 1
+            conflict_penalty += 5
+            warnings.append("Stochastic momentum diverges against the BUY setup.")
+        elif direction == DIRECTION_SELL and stochastic_k > stochastic_d:
+            conflict_count += 1
+            conflict_penalty += 5
+            warnings.append("Stochastic momentum diverges against the SELL setup.")
+
+    rsi = indicators.get("rsi")
+    late_entry_warning = False
+    if rsi is not None:
+        if direction == DIRECTION_BUY and rsi >= 70:
+            late_entry_warning = True
+            conflict_penalty += 6 if rsi < 78 else 10
+            warnings.append("RSI is overbought; avoid late BUY entries after an extended move.")
+        elif direction == DIRECTION_SELL and rsi <= 30:
+            late_entry_warning = True
+            conflict_penalty += 6 if rsi > 22 else 10
+            warnings.append("RSI is oversold; avoid late SELL entries after an extended move.")
+
+    if conflict_count >= 3:
+        severe_conflict = True
+
+    return {
+        "conflict_count": conflict_count,
+        "severe_conflict": severe_conflict,
+        "late_entry_warning": late_entry_warning,
+        "conflict_penalty": conflict_penalty,
+        "warnings": warnings,
+    }
+
+
+def _opposed(left: int, right: int) -> bool:
+    return (left > 0 and right < 0) or (left < 0 and right > 0)
+
+
+def _confidence_band(confidence: int) -> str:
+    if confidence >= 90:
+        return "INSTITUTIONAL_GRADE"
+    if confidence >= 80:
+        return "HIGH_CONVICTION"
+    if confidence >= 65:
+        return "MODERATE"
+    if confidence >= 50:
+        return "LOW"
+    return "AVOID"
+
+
+def _qa_status(status: str, confidence: int, qa_analysis: dict[str, Any]) -> str:
+    if status in {STATUS_NO_TRADE, STATUS_DATA_UNAVAILABLE} or qa_analysis["severe_conflict"] or confidence < 50:
+        return "FAIL"
+    if qa_analysis["conflict_count"] > 0 or qa_analysis["late_entry_warning"] or confidence < 65:
+        return "REVIEW"
+    return "PASS"
 
 
 def _risk_reward_score(risk_reward: str | float | int | None) -> int:
@@ -319,23 +482,32 @@ def _quality_grade(confidence: int, status: str) -> str:
     return "D"
 
 
-def _publish_eligible(
+def _publish_blockers(
     status: str,
-    signal_strength: str,
     confidence: int,
+    data_available: bool,
+    severe_conflict: bool,
     trade_levels: dict[str, float | str | None],
-) -> bool:
+) -> list[str]:
+    blockers = []
+    threshold = settings.signal_publish_confidence_threshold
+    if not data_available:
+        blockers.append("Market data is unavailable for this signal.")
+    if status != STATUS_ACTIVE:
+        blockers.append("Only ACTIVE signals can be published.")
+    if confidence < threshold:
+        blockers.append(f"Confidence is below the publish threshold of {threshold}%.")
+    if severe_conflict:
+        blockers.append("Severe technical conflict detected; manual review required.")
     has_trade_plan = all(
         trade_levels.get(key) is not None
         for key in ("entry", "stop_loss", "take_profit_1", "take_profit_2")
     )
-    return (
-        status == STATUS_ACTIVE
-        and confidence >= 75
-        and signal_strength in {SUMMARY_STRONG_BUY, SUMMARY_STRONG_SELL}
-        and has_trade_plan
-        and _risk_reward_number(trade_levels.get("risk_reward")) >= 1.5
-    )
+    if not has_trade_plan:
+        blockers.append("Trade plan is incomplete.")
+    if trade_levels.get("risk_reward") is None:
+        blockers.append("Risk/reward is unavailable.")
+    return blockers
 
 
 def _build_warnings(
@@ -360,6 +532,16 @@ def _build_warnings(
     if _risk_reward_number(trade_levels.get("risk_reward")) < 1.5:
         warnings.append("Risk/reward is below preferred publish threshold.")
     return warnings
+
+
+def _unique_messages(messages: list[str]) -> list[str]:
+    unique = []
+    seen = set()
+    for message in messages:
+        if message not in seen:
+            unique.append(message)
+            seen.add(message)
+    return unique
 
 
 def _flatten_reasons(reasons: dict[str, list[str]]) -> list[str]:
