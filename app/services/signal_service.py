@@ -5,7 +5,8 @@ from typing import Any
 import pandas as pd
 
 from app.core.config import settings
-from app.services.data_providers import ApexCandleUnavailableError
+from app.services.data_providers import ApexCandleUnavailableError, MarketDataValidationError
+from app.services.data_providers.base import normalize_pair, validate_timeframe
 from app.services.indicator_service import calculate_indicators
 from app.services.market_data_service import MIN_CANDLES_PER_SERIES, SUPPORTED_TIMEFRAMES, get_candles, get_supported_pairs
 from app.services.price_reconciliation_service import reconcile_latest_price
@@ -37,11 +38,27 @@ class SignalNotFoundError(ValueError):
     pass
 
 
-def get_signals() -> list[dict[str, Any]]:
+def get_signals(
+    pair: str | None = None,
+    timeframe: str | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
     signals = []
-    for pair in get_supported_pairs():
-        for timeframe in SUPPORTED_TIMEFRAMES:
-            signals.append(get_signal(pair=pair, timeframe=timeframe))
+    pairs = [normalize_pair(pair)] if pair else get_supported_pairs()
+    timeframes = [timeframe] if timeframe else list(SUPPORTED_TIMEFRAMES)
+    for selected_timeframe in timeframes:
+        validate_timeframe(selected_timeframe)
+    candle_cache: dict[tuple[str, str, int], list[dict[str, str | float]]] = {}
+    for selected_pair in pairs:
+        for selected_timeframe in timeframes:
+            signals.append(
+                get_signal(
+                    pair=selected_pair,
+                    timeframe=selected_timeframe,
+                    limit=limit,
+                    candle_cache=candle_cache,
+                )
+            )
     return signals
 
 
@@ -52,11 +69,27 @@ def get_signal_by_id(signal_id: str) -> dict[str, Any]:
     raise SignalNotFoundError(f"Signal '{signal_id}' was not found.")
 
 
-def get_signal(pair: str, timeframe: str) -> dict[str, Any]:
+def get_signal(
+    pair: str,
+    timeframe: str,
+    limit: int | None = None,
+    candle_cache: dict[tuple[str, str, int], list[dict[str, str | float]]] | None = None,
+) -> dict[str, Any]:
+    candle_limit = limit or MIN_CANDLES_PER_SERIES
     try:
-        candles = get_candles(pair=pair, timeframe=timeframe, limit=MIN_CANDLES_PER_SERIES)
+        cache_key = (normalize_pair(pair), timeframe, candle_limit)
+        if candle_cache is not None and cache_key in candle_cache:
+            candles = candle_cache[cache_key]
+        else:
+            candles = get_candles(pair=pair, timeframe=timeframe, limit=candle_limit)
+            if candle_cache is not None:
+                candle_cache[cache_key] = candles
     except ApexCandleUnavailableError as exc:
         return build_data_unavailable_signal(pair=pair, timeframe=timeframe, error=exc.message)
+    except MarketDataValidationError as exc:
+        if str(settings.market_data_mode or "").lower() == "apex_http":
+            return build_data_unavailable_signal(pair=pair, timeframe=timeframe, error=str(exc))
+        raise
     indicators = calculate_indicators(pd.DataFrame(candles), include_dataframe=True)
     technical_summary = classify_technical_summary(indicators)
     indicators.pop("dataframe", None)

@@ -11,7 +11,7 @@ from app.services.signal_service import (
     build_signal,
 )
 from app.services.technical_summary_service import SUMMARY_NEUTRAL, SUMMARY_STRONG_BUY, SUMMARY_STRONG_SELL
-from app.services.market_data_service import SUPPORTED_PAIRS
+from app.services.market_data_service import SUPPORTED_PAIRS, SUPPORTED_TIMEFRAMES
 
 
 client = TestClient(app)
@@ -140,6 +140,24 @@ def test_signals_endpoint_returns_signal_collection() -> None:
     assert 0 <= payload["signals"][0]["confidence"] <= 100
     for field in ("outcome_status", "scoring_breakdown", "quality_grade", "publish_eligible", "warnings"):
         assert field in payload["signals"][0]
+
+
+def test_signals_endpoint_timeframe_query_limits_generation() -> None:
+    response = client.get("/api/v1/signals?timeframe=1h")
+    payload = response.json()
+
+    assert response.status_code == 200
+    assert payload["count"] == len(SUPPORTED_PAIRS)
+    assert {signal["timeframe"] for signal in payload["signals"]} == {"1h"}
+
+
+def test_signals_endpoint_pair_query_limits_generation() -> None:
+    response = client.get("/api/v1/signals?pair=EURUSD")
+    payload = response.json()
+
+    assert response.status_code == 200
+    assert payload["count"] == len(SUPPORTED_TIMEFRAMES)
+    assert {signal["pair"] for signal in payload["signals"]} == {"EURUSD"}
 
 
 def test_calibrated_mock_data_produces_actionable_and_neutral_signals() -> None:

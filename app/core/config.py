@@ -28,7 +28,7 @@ class Settings(BaseModel):
     reference_data_mode: str = "mock"
     max_price_deviation_pips: float = 3.0
     apex_data_base_url: str = "http://127.0.0.1:8000"
-    apex_data_timeout_seconds: float = 5.0
+    apex_data_timeout_seconds: float = 15.0
 
 
 def _load_settings() -> Settings:
@@ -58,7 +58,7 @@ def _load_settings() -> Settings:
         reference_data_mode=os.getenv("REFERENCE_DATA_MODE", "mock").lower(),
         max_price_deviation_pips=float(os.getenv("MAX_PRICE_DEVIATION_PIPS", "3")),
         apex_data_base_url=os.getenv("APEX_DATA_BASE_URL", "http://127.0.0.1:8000"),
-        apex_data_timeout_seconds=float(os.getenv("APEX_DATA_TIMEOUT_SECONDS", "5")),
+        apex_data_timeout_seconds=float(os.getenv("APEX_DATA_TIMEOUT_SECONDS", "15")),
     )
 
 

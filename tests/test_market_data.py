@@ -284,6 +284,8 @@ def test_apex_provider_normalizes_candle_response(monkeypatch) -> None:
 
 
 def test_apex_provider_detects_unavailable_candle_response(monkeypatch) -> None:
+    ApexHttpMarketDataProvider.clear_cache()
+
     def fake_get(url, params=None, timeout=None):
         if url.endswith("/pairs"):
             return FakeApexResponse(_apex_pairs())
@@ -343,8 +345,11 @@ def test_apex_provider_latest_price_response(monkeypatch) -> None:
 
 
 def test_market_data_status_reflects_apex_http_mode(monkeypatch) -> None:
+    candle_calls = []
+
     def fake_get(url, params=None, timeout=None):
         if "/candles/" in url:
+            candle_calls.append(url)
             return FakeApexResponse({"candles": _live_candles(50), "available": True})
         return FakeApexResponse(_apex_pairs())
 
@@ -359,13 +364,17 @@ def test_market_data_status_reflects_apex_http_mode(monkeypatch) -> None:
     assert status["apex_base_url"] == "http://apex.test"
     assert status["live_ready"] is True
     assert status["supported_pairs"] == ["EURUSD", "XAUUSD"]
-    assert status["message"] == "Using Apex platform market data endpoints."
+    assert "Using Apex platform market data endpoints" in status["message"]
     assert status["validation"]["usable_pairs"] == ["EURUSD", "XAUUSD"]
+    assert candle_calls == []
 
 
-def test_market_data_status_marks_apex_http_not_ready_when_no_candles(monkeypatch) -> None:
+def test_market_data_status_keeps_apex_http_validation_lightweight(monkeypatch) -> None:
+    candle_calls = []
+
     def fake_get(url, params=None, timeout=None):
         if "/candles/" in url:
+            candle_calls.append(url)
             return FakeApexResponse(
                 {
                     "available": False,
@@ -383,10 +392,11 @@ def test_market_data_status_marks_apex_http_not_ready_when_no_candles(monkeypatc
     status = get_market_data_status()
 
     assert status["mode"] == "apex_http"
-    assert status["live_ready"] is False
+    assert status["live_ready"] is True
     assert status["supported_pairs"] == ["EURUSD", "XAUUSD"]
-    assert status["validation"]["usable_pairs"] == []
-    assert [item["pair"] for item in status["validation"]["unavailable_pairs"]] == ["EURUSD", "XAUUSD"]
+    assert status["validation"]["usable_pairs"] == ["EURUSD", "XAUUSD"]
+    assert status["validation"]["unavailable_pairs"] == []
+    assert candle_calls == []
 
 
 def test_pairs_endpoint_respects_apex_supported_pairs(monkeypatch) -> None:
@@ -401,6 +411,29 @@ def test_pairs_endpoint_respects_apex_supported_pairs(monkeypatch) -> None:
 
     assert response.status_code == 200
     assert response.json()["pairs"] == ["EURUSD", "XAUUSD"]
+
+
+def test_apex_provider_caches_successful_candles(monkeypatch) -> None:
+    ApexHttpMarketDataProvider.clear_cache()
+    calls = {"candles": 0}
+
+    def fake_get(url, params=None, timeout=None):
+        if url.endswith("/pairs"):
+            return FakeApexResponse(_apex_pairs())
+        if "/candles/" in url:
+            calls["candles"] += 1
+            return FakeApexResponse({"candles": _live_candles(50), "available": True})
+        raise AssertionError(f"Unexpected URL {url}")
+
+    monkeypatch.setattr(apex_http_provider.requests, "get", fake_get)
+    provider = ApexHttpMarketDataProvider(base_url="http://apex.test", timeout_seconds=5)
+
+    first = provider.get_candles("EURUSD", "1h", 50)
+    second = provider.get_candles("EURUSD", "1h", 50)
+
+    assert len(first) == 50
+    assert second == first
+    assert calls["candles"] == 1
 
 
 def test_signals_returns_data_unavailable_items_for_apex_missing_candles(monkeypatch) -> None:
@@ -444,7 +477,45 @@ def test_signals_returns_data_unavailable_items_for_apex_missing_candles(monkeyp
     assert "Candle data unavailable from Apex provider" in signal["reason"][0]
 
 
+def test_signals_timeout_on_one_pair_does_not_fail_endpoint(monkeypatch) -> None:
+    ApexHttpMarketDataProvider.clear_cache()
+
+    def fake_get(url, params=None, timeout=None):
+        if url.endswith("/pairs"):
+            return FakeApexResponse(
+                {
+                    "pairs": [
+                        {"apex_symbol": "EUR_USD", "engine_symbol": "EURUSD", "display": "EUR/USD", "category": "FX"},
+                        {"apex_symbol": "XAU_USD", "engine_symbol": "XAUUSD", "display": "XAU/USD", "category": "METAL"},
+                    ]
+                }
+            )
+        if "/candles/EURUSD" in url:
+            return FakeApexResponse({"candles": _live_candles(250), "available": True})
+        if "/candles/XAUUSD" in url:
+            raise apex_http_provider.requests.Timeout("timed out")
+        return FakeApexResponse({})
+
+    monkeypatch.setattr(settings, "market_data_mode", "apex_http")
+    monkeypatch.setattr(settings, "apex_data_base_url", "http://apex.test")
+    monkeypatch.setattr(settings, "apex_data_timeout_seconds", 15)
+    monkeypatch.setattr(apex_http_provider.requests, "get", fake_get)
+
+    response = client.get("/api/v1/signals?timeframe=1h")
+    payload = response.json()
+
+    assert response.status_code == 200
+    assert payload["count"] == 2
+    by_pair = {signal["pair"]: signal for signal in payload["signals"]}
+    assert by_pair["EURUSD"]["data_available"] is True
+    assert by_pair["XAUUSD"]["status"] == "DATA_UNAVAILABLE"
+    assert by_pair["XAUUSD"]["signal_strength"] == "NO_DATA"
+    assert by_pair["XAUUSD"]["confidence"] == 0
+
+
 def test_scanner_skips_apex_data_unavailable_items(monkeypatch) -> None:
+    ApexHttpMarketDataProvider.clear_cache()
+
     def fake_get(url, params=None, timeout=None):
         if url.endswith("/pairs"):
             return FakeApexResponse(

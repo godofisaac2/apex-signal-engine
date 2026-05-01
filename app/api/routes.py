@@ -135,9 +135,13 @@ def multi_timeframe_technical_summary(pair: str) -> dict[str, Any]:
 
 
 @router.get("/signals", response_model=SignalsResponse)
-def signals() -> dict[str, Any]:
+def signals(
+    timeframe: Optional[str] = Query(default=None),
+    pair: Optional[str] = Query(default=None),
+    limit: Optional[int] = Query(default=None),
+) -> dict[str, Any]:
     try:
-        signal_data = get_signals()
+        signal_data = get_signals(pair=pair, timeframe=timeframe, limit=limit)
     except MarketDataValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     record_signals_history(signal_data)
