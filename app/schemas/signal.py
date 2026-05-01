@@ -34,9 +34,16 @@ class SignalResponse(BaseModel):
     publish_blockers: List[str]
     warnings: List[str]
     data_available: bool = True
+    live_bid: Optional[float] = None
+    live_ask: Optional[float] = None
+    live_mid: Optional[float] = None
+    spread: Optional[float] = None
+    spread_pips: Optional[float] = None
+    spread_status: Optional[str] = None
     price_reconciliation_status: Optional[str] = None
     price_deviation_pips: Optional[float] = None
     price_reconciliation_warning: Optional[str] = None
+    tradable: bool = False
 
 
 class SignalsResponse(BaseModel):

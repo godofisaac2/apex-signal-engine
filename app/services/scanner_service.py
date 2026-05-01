@@ -70,6 +70,10 @@ def _scanner_item(signal: dict[str, Any]) -> dict[str, Any]:
         "conflict_count": int(signal.get("conflict_count", 0)),
         "severe_conflict": bool(signal.get("severe_conflict", False)),
         "late_entry_warning": bool(signal.get("late_entry_warning", False)),
+        "spread_status": signal.get("spread_status"),
+        "spread_pips": signal.get("spread_pips"),
+        "price_reconciliation_status": signal.get("price_reconciliation_status"),
+        "tradable": bool(signal.get("tradable", False)),
         "quality_grade": signal.get("quality_grade", "D"),
         "data_available": bool(signal.get("data_available", True)),
     }

@@ -89,6 +89,6 @@ def test_signals_include_reconciliation_metadata_when_enabled(monkeypatch) -> No
     signal = response.json()["signals"][0]
 
     assert response.status_code == 200
-    assert signal["price_reconciliation_status"] == STATUS_OK
+    assert signal["price_reconciliation_status"] == "PASS"
     assert signal["price_deviation_pips"] == 0.0
     assert signal["price_reconciliation_warning"] is None

@@ -9,7 +9,7 @@ from app.services.data_providers import ApexCandleUnavailableError, MarketDataVa
 from app.services.data_providers.base import normalize_pair, validate_timeframe
 from app.services.indicator_service import calculate_indicators
 from app.services.market_data_service import MIN_CANDLES_PER_SERIES, SUPPORTED_TIMEFRAMES, get_candles, get_supported_pairs
-from app.services.price_reconciliation_service import reconcile_latest_price
+from app.services.signal_tradability_service import assess_signal_tradability
 from app.services.technical_summary_service import (
     SUMMARY_BUY,
     SUMMARY_NEUTRAL,
@@ -142,6 +142,16 @@ def build_data_unavailable_signal(pair: str, timeframe: str, error: str) -> dict
         "confidence_band": "AVOID",
         "publish_blockers": ["Data unavailable from Apex candle provider."],
         "warnings": [reason],
+        "live_bid": None,
+        "live_ask": None,
+        "live_mid": None,
+        "spread": None,
+        "spread_pips": None,
+        "spread_status": "UNKNOWN",
+        "price_reconciliation_status": "UNKNOWN",
+        "price_deviation_pips": None,
+        "price_reconciliation_warning": reason,
+        "tradable": False,
         "data_available": False,
     }
 
@@ -180,6 +190,11 @@ def build_signal(
         late_entry_warning=qa_analysis["late_entry_warning"],
     )
     qa_status = _qa_status(status, confidence, qa_analysis)
+    tradability = assess_signal_tradability(
+        pair=pair,
+        timeframe=timeframe,
+        entry=trade_levels["entry"],
+    )
     publish_blockers = _publish_blockers(
         status=status,
         confidence=confidence,
@@ -187,6 +202,7 @@ def build_signal(
         severe_conflict=qa_analysis["severe_conflict"],
         qa_status=qa_status,
         trade_levels=trade_levels,
+        tradability=tradability,
     )
     warnings = _build_warnings(status, overall_summary, confidence, indicators, trade_levels)
     warnings.extend(qa_analysis["warnings"])
@@ -218,10 +234,9 @@ def build_signal(
         "confidence_band": _confidence_band(confidence),
         "publish_blockers": publish_blockers,
         "warnings": _unique_messages(warnings),
+        **tradability,
         "data_available": True,
     }
-    if settings.enable_price_reconciliation:
-        signal.update(_build_reconciliation_metadata(pair=pair, timeframe=timeframe))
     return signal
 
 
@@ -497,6 +512,7 @@ def _publish_blockers(
     severe_conflict: bool,
     qa_status: str,
     trade_levels: dict[str, float | str | None],
+    tradability: dict[str, Any],
 ) -> list[str]:
     blockers = []
     threshold = settings.signal_publish_confidence_threshold
@@ -518,6 +534,14 @@ def _publish_blockers(
         blockers.append("Trade plan is incomplete.")
     if trade_levels.get("risk_reward") is None:
         blockers.append("Risk/reward is unavailable.")
+    if tradability.get("tradable") is False:
+        blockers.append("Live broker price is not tradable.")
+    if tradability.get("live_bid") is None or tradability.get("live_ask") is None:
+        blockers.append("Live bid/ask is unavailable.")
+    if tradability.get("spread_status") == "TOO_WIDE":
+        blockers.append("Spread is too wide for safe publishing.")
+    if tradability.get("price_reconciliation_status") == "FAIL":
+        blockers.append("Signal entry is too far from live tradable price.")
     return blockers
 
 
@@ -587,22 +611,3 @@ def _price_precision(pair: str) -> int:
         return 3
     return 5
 
-
-def _build_reconciliation_metadata(pair: str, timeframe: str) -> dict[str, str | float | None]:
-    try:
-        reconciliation = reconcile_latest_price(pair=pair, timeframe=timeframe)
-    except Exception as exc:
-        return {
-            "price_reconciliation_status": "WARNING",
-            "price_deviation_pips": None,
-            "price_reconciliation_warning": f"Price reconciliation unavailable: {exc}",
-        }
-
-    warning = None
-    if reconciliation["status"] != "OK":
-        warning = reconciliation["message"]
-    return {
-        "price_reconciliation_status": reconciliation["status"],
-        "price_deviation_pips": reconciliation["deviation_pips"],
-        "price_reconciliation_warning": warning,
-    }

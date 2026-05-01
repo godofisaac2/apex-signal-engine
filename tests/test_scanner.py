@@ -35,6 +35,10 @@ def _signal(
         "conflict_count": 0,
         "severe_conflict": False,
         "late_entry_warning": False,
+        "spread_status": "NORMAL",
+        "spread_pips": 1.0,
+        "price_reconciliation_status": "PASS",
+        "tradable": True,
         "quality_grade": quality_grade or ("A" if confidence >= 80 else "C"),
     }
 
@@ -102,6 +106,10 @@ def test_scanner_endpoint_returns_ranked_opportunities() -> None:
         "conflict_count",
         "severe_conflict",
         "late_entry_warning",
+        "spread_status",
+        "spread_pips",
+        "price_reconciliation_status",
+        "tradable",
         "quality_grade",
         "data_available",
     }
@@ -111,6 +119,9 @@ def test_scanner_endpoint_returns_ranked_opportunities() -> None:
     assert isinstance(item["conflict_count"], int)
     assert isinstance(item["severe_conflict"], bool)
     assert isinstance(item["late_entry_warning"], bool)
+    assert item["spread_status"] in {"NORMAL", "ELEVATED", "TOO_WIDE", "UNKNOWN"}
+    assert "price_reconciliation_status" in item
+    assert isinstance(item["tradable"], bool)
 
 
 def test_scanner_endpoint_applies_filters() -> None:

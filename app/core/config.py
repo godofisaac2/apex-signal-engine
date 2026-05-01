@@ -4,7 +4,7 @@ import os
 from typing import Optional
 
 from dotenv import load_dotenv
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 load_dotenv()
@@ -30,6 +30,16 @@ class Settings(BaseModel):
     apex_data_base_url: str = "http://127.0.0.1:8000"
     apex_data_timeout_seconds: float = 15.0
     signal_publish_confidence_threshold: int = 80
+    max_spread_thresholds: dict[str, float] = Field(
+        default_factory=lambda: {
+            "EURUSD": 2.0,
+            "GBPUSD": 3.0,
+            "USDJPY": 3.0,
+            "USDCHF": 3.0,
+            "GBPJPY": 5.0,
+            "XAUUSD": 50.0,
+        }
+    )
 
 
 def _load_settings() -> Settings:
@@ -41,6 +51,19 @@ def _load_settings() -> Settings:
         "true",
         "yes",
         "on",
+    }
+
+    default_spreads = {
+        "EURUSD": 2.0,
+        "GBPUSD": 3.0,
+        "USDJPY": 3.0,
+        "USDCHF": 3.0,
+        "GBPJPY": 5.0,
+        "XAUUSD": 50.0,
+    }
+    spread_thresholds = {
+        pair: float(os.getenv(f"MAX_SPREAD_{pair}", os.getenv(f"MAX_SPREAD_PIPS_{pair}", str(default))))
+        for pair, default in default_spreads.items()
     }
 
     return Settings(
@@ -61,6 +84,7 @@ def _load_settings() -> Settings:
         apex_data_base_url=os.getenv("APEX_DATA_BASE_URL", "http://127.0.0.1:8000"),
         apex_data_timeout_seconds=float(os.getenv("APEX_DATA_TIMEOUT_SECONDS", "15")),
         signal_publish_confidence_threshold=int(os.getenv("SIGNAL_PUBLISH_CONFIDENCE_THRESHOLD", "80")),
+        max_spread_thresholds=spread_thresholds,
     )
 
 

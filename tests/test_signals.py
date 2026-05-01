@@ -1,5 +1,7 @@
 from fastapi.testclient import TestClient
+import pytest
 
+import app.services.signal_service as signal_service
 from app.main import app
 from app.services.signal_service import (
     DIRECTION_BUY,
@@ -15,6 +17,28 @@ from app.services.market_data_service import SUPPORTED_PAIRS, SUPPORTED_TIMEFRAM
 
 
 client = TestClient(app)
+
+
+def _tradability(**overrides) -> dict:
+    payload = {
+        "live_bid": 99.99,
+        "live_ask": 100.01,
+        "live_mid": 100.0,
+        "spread": 0.02,
+        "spread_pips": 1.0,
+        "spread_status": "NORMAL",
+        "price_reconciliation_status": "PASS",
+        "price_deviation_pips": 0.0,
+        "price_reconciliation_warning": None,
+        "tradable": True,
+    }
+    payload.update(overrides)
+    return payload
+
+
+@pytest.fixture(autouse=True)
+def _mock_tradability(monkeypatch):
+    monkeypatch.setattr(signal_service, "assess_signal_tradability", lambda pair, timeframe, entry: _tradability())
 
 
 def _indicators(price: float = 100.0, atr: float = 2.0) -> dict:
@@ -66,6 +90,16 @@ def test_buy_signal_structure_and_risk_reward_calculation() -> None:
         "publish_eligible",
         "warnings",
         "data_available",
+        "live_bid",
+        "live_ask",
+        "live_mid",
+        "spread",
+        "spread_pips",
+        "spread_status",
+        "price_reconciliation_status",
+        "price_deviation_pips",
+        "price_reconciliation_warning",
+        "tradable",
         "qa_status",
         "conflict_count",
         "severe_conflict",
@@ -84,6 +118,9 @@ def test_buy_signal_structure_and_risk_reward_calculation() -> None:
     assert signal["confidence"] == 85
     assert signal["quality_grade"] == "A"
     assert signal["publish_eligible"] is True
+    assert signal["tradable"] is True
+    assert signal["spread_status"] == "NORMAL"
+    assert signal["price_reconciliation_status"] == "PASS"
     assert signal["qa_status"] == "PASS"
     assert signal["confidence_band"] == "HIGH_CONVICTION"
     assert signal["publish_blockers"] == []
@@ -349,6 +386,71 @@ def test_publish_blockers_are_populated_when_not_publish_eligible() -> None:
 
     assert signal["publish_eligible"] is False
     assert signal["publish_blockers"]
+
+
+def test_wide_spread_blocks_publishing(monkeypatch) -> None:
+    monkeypatch.setattr(
+        signal_service,
+        "assess_signal_tradability",
+        lambda pair, timeframe, entry: _tradability(spread_pips=7.0, spread_status="TOO_WIDE"),
+    )
+
+    signal = build_signal(
+        pair="EURUSD",
+        timeframe="1h",
+        indicators=_indicators(price=100.0, atr=2.0),
+        technical_summary=_technical_summary(SUMMARY_STRONG_BUY),
+    )
+
+    assert signal["publish_eligible"] is False
+    assert "Spread is too wide for safe publishing." in signal["publish_blockers"]
+
+
+def test_price_deviation_fail_blocks_publishing(monkeypatch) -> None:
+    monkeypatch.setattr(
+        signal_service,
+        "assess_signal_tradability",
+        lambda pair, timeframe, entry: _tradability(
+            price_reconciliation_status="FAIL",
+            price_deviation_pips=25.0,
+            price_reconciliation_warning="Entry is too far from live mid.",
+        ),
+    )
+
+    signal = build_signal(
+        pair="EURUSD",
+        timeframe="1h",
+        indicators=_indicators(price=100.0, atr=2.0),
+        technical_summary=_technical_summary(SUMMARY_STRONG_BUY),
+    )
+
+    assert signal["publish_eligible"] is False
+    assert "Signal entry is too far from live tradable price." in signal["publish_blockers"]
+
+
+def test_missing_broker_tick_blocks_publishing(monkeypatch) -> None:
+    monkeypatch.setattr(
+        signal_service,
+        "assess_signal_tradability",
+        lambda pair, timeframe, entry: _tradability(
+            live_bid=None,
+            live_ask=None,
+            spread_status="UNKNOWN",
+            tradable=False,
+            price_reconciliation_warning="Broker bid/ask is unavailable.",
+        ),
+    )
+
+    signal = build_signal(
+        pair="EURUSD",
+        timeframe="1h",
+        indicators=_indicators(price=100.0, atr=2.0),
+        technical_summary=_technical_summary(SUMMARY_STRONG_BUY),
+    )
+
+    assert signal["publish_eligible"] is False
+    assert "Live broker price is not tradable." in signal["publish_blockers"]
+    assert "Live bid/ask is unavailable." in signal["publish_blockers"]
 
 
 def test_signal_lookup_endpoint_returns_signal_by_id() -> None:

@@ -20,6 +20,10 @@ class ScannerItem(BaseModel):
     conflict_count: int
     severe_conflict: bool
     late_entry_warning: bool
+    spread_status: Optional[str] = None
+    spread_pips: Optional[float] = None
+    price_reconciliation_status: Optional[str] = None
+    tradable: bool = False
     quality_grade: str
     data_available: bool = True
 
