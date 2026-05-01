@@ -16,6 +16,7 @@ class ScannerItem(BaseModel):
     confidence_band: str
     qa_status: str
     publish_eligible: bool
+    publish_blockers: List[str]
     quality_grade: str
     data_available: bool = True
 

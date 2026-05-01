@@ -29,6 +29,7 @@ def _signal(
         "confidence_band": "HIGH_CONVICTION" if confidence >= 80 else "MODERATE",
         "qa_status": "PASS",
         "publish_eligible": False,
+        "publish_blockers": ["Only ACTIVE signals can be published."],
         "quality_grade": "A" if confidence >= 80 else "C",
     }
 
@@ -92,11 +93,13 @@ def test_scanner_endpoint_returns_ranked_opportunities() -> None:
         "confidence_band",
         "qa_status",
         "publish_eligible",
+        "publish_blockers",
         "quality_grade",
         "data_available",
     }
     assert item["qa_status"] in {"PASS", "REVIEW", "FAIL"}
     assert item["confidence_band"] in {"INSTITUTIONAL_GRADE", "HIGH_CONVICTION", "MODERATE", "LOW", "AVOID"}
+    assert isinstance(item["publish_blockers"], list)
 
 
 def test_scanner_endpoint_applies_filters() -> None:
@@ -119,7 +122,7 @@ def test_scanner_endpoint_returns_integer_confidence_and_ranked_results() -> Non
     assert all(isinstance(confidence, int) for confidence in confidences)
     assert all(0 <= confidence <= 100 for confidence in confidences)
     assert any(item["status"] in {"ACTIVE", "WATCHLIST"} for item in payload["opportunities"])
-    assert all("qa_status" in item and "confidence_band" in item for item in payload["opportunities"])
+    assert all("qa_status" in item and "confidence_band" in item and "publish_blockers" in item for item in payload["opportunities"])
 
 
 def test_scanner_rejects_invalid_direction() -> None:
