@@ -7,7 +7,7 @@ import app.services.data_providers.apex_http_provider as apex_http_provider
 from app.core.config import settings
 from app.main import app
 from app.services.data_providers import LIVE_PROVIDER_NOT_CONFIGURED, ApexCandleUnavailableError, ApexHttpMarketDataProvider, LiveHttpMarketDataProvider
-from app.services.market_data_service import SUPPORTED_PAIRS, SUPPORTED_TIMEFRAMES, get_candles, get_market_data_status
+from app.services.market_data_service import SUPPORTED_PAIRS, SUPPORTED_TIMEFRAMES, get_candles, get_market_data_provider, get_market_data_status
 
 
 client = TestClient(app)
@@ -362,11 +362,34 @@ def test_market_data_status_reflects_apex_http_mode(monkeypatch) -> None:
     assert status["mode"] == "apex_http"
     assert status["provider"] == "ApexHttpMarketDataProvider"
     assert status["apex_base_url"] == "http://apex.test"
+    assert status["apex_timeout_seconds"] == settings.apex_data_timeout_seconds
     assert status["live_ready"] is True
     assert status["supported_pairs"] == ["EURUSD", "XAUUSD"]
     assert "Using Apex platform market data endpoints" in status["message"]
     assert status["validation"]["usable_pairs"] == ["EURUSD", "XAUUSD"]
     assert candle_calls == []
+
+
+def test_apex_timeout_env_override_is_reflected_in_status_and_provider(monkeypatch) -> None:
+    seen_timeouts = []
+
+    def fake_get(url, params=None, timeout=None):
+        seen_timeouts.append(timeout)
+        return FakeApexResponse(_apex_pairs())
+
+    monkeypatch.setattr(settings, "market_data_mode", "apex_http")
+    monkeypatch.setattr(settings, "apex_data_base_url", "http://apex.test")
+    monkeypatch.setenv("APEX_DATA_TIMEOUT_SECONDS", "20")
+    monkeypatch.setattr(apex_http_provider.requests, "get", fake_get)
+
+    provider = get_market_data_provider()
+    status = get_market_data_status()
+
+    assert isinstance(provider, ApexHttpMarketDataProvider)
+    assert provider.timeout_seconds == 20
+    assert status["apex_timeout_seconds"] == 20
+    assert seen_timeouts
+    assert all(timeout == 20 for timeout in seen_timeouts)
 
 
 def test_market_data_status_keeps_apex_http_validation_lightweight(monkeypatch) -> None:

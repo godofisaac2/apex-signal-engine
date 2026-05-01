@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from app.core.config import settings
@@ -56,7 +57,7 @@ def get_market_data_provider(
     if normalized_mode == "apex_http":
         return ApexHttpMarketDataProvider(
             base_url=settings.apex_data_base_url,
-            timeout_seconds=settings.apex_data_timeout_seconds,
+            timeout_seconds=_apex_timeout_seconds(),
         )
     if normalized_mode == "csv":
         return CsvMarketDataProvider(settings.market_data_csv_path)
@@ -111,6 +112,7 @@ def get_market_data_status() -> dict[str, Any]:
         "supported_timeframes": get_supported_timeframes(),
         "live_ready": live_ready,
         "apex_base_url": settings.apex_data_base_url if isinstance(provider, ApexHttpMarketDataProvider) else None,
+        "apex_timeout_seconds": provider.timeout_seconds if isinstance(provider, ApexHttpMarketDataProvider) else None,
         "configured": configured,
         "base_url_present": base_url_present,
         "api_key_present": api_key_present,
@@ -125,6 +127,16 @@ def _normalized_mode(mode: str | None = None) -> str:
     if configured_mode not in ACCEPTED_MARKET_DATA_MODES:
         return "mock"
     return configured_mode
+
+
+def _apex_timeout_seconds() -> float:
+    value = os.getenv("APEX_DATA_TIMEOUT_SECONDS")
+    if value not in (None, ""):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return settings.apex_data_timeout_seconds
+    return settings.apex_data_timeout_seconds
 
 
 def _provider_configured(
