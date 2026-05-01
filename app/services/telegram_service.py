@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 import requests
@@ -8,7 +9,9 @@ from app.core.config import settings
 
 
 class TelegramPublishError(ValueError):
-    pass
+    def __init__(self, message: str, blockers: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.blockers = blockers or []
 
 
 TELEGRAM_API_BASE = "https://api.telegram.org"
@@ -26,37 +29,61 @@ def format_signal_message(signal: dict[str, Any]) -> str:
         f"Direction: {_value(signal.get('direction'))}",
         f"Signal strength: {_value(signal.get('signal_strength'))}",
         f"Confidence: {_format_confidence(signal.get('confidence'))}",
+        f"Confidence band: {_value(signal.get('confidence_band'))}",
+        f"QA status: {_value(signal.get('qa_status'))}",
         f"Quality grade: {_value(signal.get('quality_grade'))}",
         f"Entry: {_value(signal.get('entry'))}",
         f"Stop Loss: {_value(signal.get('stop_loss'))}",
         f"Take Profit 1: {_value(signal.get('take_profit_1'))}",
         f"Take Profit 2: {_value(signal.get('take_profit_2'))}",
+        f"Risk reward: {_value(signal.get('risk_reward'))}",
+        f"Spread status: {_value(signal.get('spread_status'))}",
     ]
 
     if signal.get("risk_level") is not None:
         lines.append(f"Risk level: {_value(signal.get('risk_level'))}")
 
     if reasons:
-        lines.extend(["", "Reasons / scoring summary:"])
+        lines.extend(["", "Key reason summary:"])
         lines.extend(f"- {reason}" for reason in reasons[:6])
+
+    if signal.get("invalidation"):
+        lines.extend(["", f"Invalidation: {_value(signal.get('invalidation'))}"])
 
     if warnings:
         lines.extend(["", "Warnings:"])
         lines.extend(f"- {warning}" for warning in warnings[:5])
 
-    lines.extend(["", "Decision-support signal only. Manage risk appropriately."])
+    lines.extend([
+        "",
+        "Decision-support signal only. Manage risk appropriately.",
+        f"Timestamp: {datetime.now(timezone.utc).isoformat()}",
+    ])
     return "\n".join(lines)
 
 
-def validate_publish_eligibility(signal: dict[str, Any]) -> None:
+def publish_blockers(signal: dict[str, Any]) -> list[str]:
+    blockers = list(_as_list(signal.get("publish_blockers")))
     if not signal.get("publish_eligible"):
-        raise TelegramPublishError("Signal is not publish eligible.")
+        blockers.append("Signal is not publish eligible.")
     if signal.get("status") != "ACTIVE":
-        raise TelegramPublishError("Signal status must be ACTIVE before publishing.")
-    if int(signal.get("confidence") or 0) < 75:
-        raise TelegramPublishError("Signal confidence must be at least 75 before publishing.")
+        blockers.append("Signal status must be ACTIVE before publishing.")
+    if signal.get("qa_status") != "PASS":
+        blockers.append("Signal QA status must be PASS before publishing.")
+    if signal.get("confidence_band") not in {"HIGH_CONVICTION", "INSTITUTIONAL_GRADE"}:
+        blockers.append("Signal confidence band must be HIGH_CONVICTION or INSTITUTIONAL_GRADE before publishing.")
+    if not signal.get("data_available", True):
+        blockers.append("Signal data must be available before publishing.")
+    if signal.get("severe_conflict") is True:
+        blockers.append("Signal has a severe conflict and cannot be published.")
+    if signal.get("spread_status") == "TOO_WIDE":
+        blockers.append("Signal spread is TOO_WIDE and cannot be published.")
+    if signal.get("price_reconciliation_status") == "FAIL":
+        blockers.append("Signal price reconciliation failed and cannot be published.")
+    if int(signal.get("confidence") or 0) < 80:
+        blockers.append("Signal confidence must be at least 80 before publishing.")
     if signal.get("signal_strength") not in {"STRONG_BUY", "STRONG_SELL"}:
-        raise TelegramPublishError("Signal strength must be STRONG_BUY or STRONG_SELL before publishing.")
+        blockers.append("Signal strength must be STRONG_BUY or STRONG_SELL before publishing.")
 
     missing_levels = [
         key
@@ -64,21 +91,38 @@ def validate_publish_eligibility(signal: dict[str, Any]) -> None:
         if signal.get(key) is None
     ]
     if missing_levels:
-        raise TelegramPublishError(f"Signal is missing required trade levels: {', '.join(missing_levels)}.")
+        blockers.append(f"Signal is missing required trade levels: {', '.join(missing_levels)}.")
 
     if _risk_reward_number(signal.get("risk_reward")) < 1.5:
-        raise TelegramPublishError("Signal risk_reward must be at least 1:1.5 before publishing.")
+        blockers.append("Signal risk_reward must be at least 1:1.5 before publishing.")
+    return _unique(blockers)
+
+
+def validate_publish_eligibility(signal: dict[str, Any]) -> None:
+    blockers = publish_blockers(signal)
+    if blockers:
+        raise TelegramPublishError("Signal blocked by Telegram publishing guardrails.", blockers)
 
 
 def send_signal_to_telegram(signal: dict[str, Any]) -> dict[str, Any]:
-    validate_publish_eligibility(signal)
     message = format_signal_message(signal)
+    blockers = publish_blockers(signal)
+    if blockers:
+        return {
+            "success": False,
+            "dry_run": settings.telegram_dry_run,
+            "message": message,
+            "error": "Signal blocked by Telegram publishing guardrails.",
+            "publish_blockers": blockers,
+            "telegram_response": None,
+        }
 
     if settings.telegram_dry_run:
         return {
             "success": True,
             "dry_run": True,
             "message": message,
+            "publish_blockers": [],
             "telegram_response": None,
         }
 
@@ -88,6 +132,7 @@ def send_signal_to_telegram(signal: dict[str, Any]) -> dict[str, Any]:
             "dry_run": False,
             "message": message,
             "error": "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be configured when TELEGRAM_DRY_RUN is false.",
+            "publish_blockers": [],
             "telegram_response": None,
         }
 
@@ -109,6 +154,7 @@ def send_signal_to_telegram(signal: dict[str, Any]) -> dict[str, Any]:
             "dry_run": False,
             "message": message,
             "error": f"Telegram request failed: {exc}",
+            "publish_blockers": [],
             "telegram_response": None,
         }
     except ValueError:
@@ -119,8 +165,19 @@ def send_signal_to_telegram(signal: dict[str, Any]) -> dict[str, Any]:
         "dry_run": False,
         "message": message,
         "telegram_response": telegram_response,
+        "publish_blockers": [],
         **({} if response.ok else {"error": f"Telegram API returned HTTP {response.status_code}."}),
     }
+
+
+def _unique(items: list[str]) -> list[str]:
+    unique_items = []
+    seen = set()
+    for item in items:
+        if item and item not in seen:
+            unique_items.append(item)
+            seen.add(item)
+    return unique_items
 
 
 def _value(value: Any) -> str:

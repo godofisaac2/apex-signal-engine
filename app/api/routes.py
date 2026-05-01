@@ -5,6 +5,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, HTTPException, Query
 import pandas as pd
 
+from app.core.config import settings
 from app.services.indicator_service import calculate_indicators
 from app.services.market_data_service import (
     DEFAULT_CANDLE_LIMIT,
@@ -300,7 +301,14 @@ def telegram_send_signal(payload: TelegramSignalRequest) -> dict[str, Any]:
             mark_signal_sent_to_telegram(signal_payload, dry_run=bool(result.get("dry_run")))
         return result
     except TelegramPublishError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "success": False,
+            "dry_run": bool(getattr(settings, "telegram_dry_run", True)),
+            "message": "",
+            "error": str(exc),
+            "publish_blockers": exc.blockers,
+            "telegram_response": None,
+        }
     except SignalNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 

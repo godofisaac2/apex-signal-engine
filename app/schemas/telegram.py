@@ -18,3 +18,4 @@ class TelegramSendSignalResponse(BaseModel):
     message: str
     telegram_response: Optional[dict[str, Any]] = None
     error: Optional[str] = None
+    publish_blockers: list[str] = []
