@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class TechnicalSummaryReasons(BaseModel):
@@ -14,6 +14,8 @@ class TechnicalSummaryReasons(BaseModel):
 class TechnicalSummaryResponse(BaseModel):
     pair: str
     timeframe: str
+    primary_timeframe: Optional[str] = None
+    current_price: Optional[float] = None
     calculated_timestamp: str
     latest_close: Optional[float]
     moving_average_summary: str
@@ -23,6 +25,21 @@ class TechnicalSummaryResponse(BaseModel):
     confidence: int
     scoring_breakdown: Dict[str, int]
     reasons: TechnicalSummaryReasons
+    timeframe_breakdown: List[Dict[str, Any]] = Field(default_factory=list)
+    lower_timeframe_bias: Optional[str] = None
+    higher_timeframe_bias: Optional[str] = None
+    alignment_score: Optional[int] = None
+    mtf_conflict: Optional[bool] = None
+    decision: Optional[str] = None
+    decision_reason: Optional[str] = None
+    recommended_action: Optional[str] = None
+    risk_notes: List[str] = Field(default_factory=list)
+    invalidation_level: Optional[float] = None
+    summary: Optional[str] = None
+    what_this_means: Optional[str] = None
+    key_risks: List[str] = Field(default_factory=list)
+    next_confirmation_to_watch: Optional[str] = None
+    tradability: Dict[str, Any] = Field(default_factory=dict)
 
 
 class MultiTimeframeTechnicalSummaryRow(BaseModel):
@@ -31,6 +48,15 @@ class MultiTimeframeTechnicalSummaryRow(BaseModel):
     moving_average_summary: str
     indicator_summary: str
     score: int
+    confidence: Optional[int] = None
+    confidence_band: Optional[str] = None
+    qa_status: Optional[str] = None
+    direction: Optional[str] = None
+    bias: Optional[str] = None
+    trend_state: Optional[str] = None
+    momentum_state: Optional[str] = None
+    volatility_state: Optional[str] = None
+    signal_strength: Optional[str] = None
 
 
 class MultiTimeframeTechnicalSummaryResponse(BaseModel):

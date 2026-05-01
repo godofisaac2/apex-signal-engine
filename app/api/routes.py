@@ -118,6 +118,14 @@ def indicators(pair: str, timeframe: str = Query(default="1h")) -> dict[str, Any
     }
 
 
+@router.get("/technical-summary", response_model=TechnicalSummaryResponse)
+def technical_summary_query(pair: str = Query(default="EURUSD"), timeframe: str = Query(default="1h")) -> dict[str, Any]:
+    try:
+        return get_technical_summary(pair=pair, timeframe=timeframe)
+    except MarketDataValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.get("/technical-summary/{pair}", response_model=TechnicalSummaryResponse)
 def technical_summary(pair: str, timeframe: str = Query(default="1h")) -> dict[str, Any]:
     try:

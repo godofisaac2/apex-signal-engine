@@ -8,6 +8,7 @@ from app.services.technical_summary_service import (
     SUMMARY_SELL,
     SUMMARY_STRONG_BUY,
     SUMMARY_STRONG_SELL,
+    build_multi_timeframe_decision,
     classify_technical_summary,
 )
 
@@ -133,6 +134,11 @@ def test_technical_summary_endpoint_returns_reasons() -> None:
     assert payload["reasons"]["moving_average"]
     assert payload["reasons"]["indicators"]
     assert payload["reasons"]["overall"]
+    assert payload["primary_timeframe"] == "1h"
+    assert payload["decision"] in {"TRADE", "WAIT", "REVIEW", "AVOID"}
+    assert {row["timeframe"] for row in payload["timeframe_breakdown"]} == set(SUPPORTED_TIMEFRAMES)
+    for field in ["summary", "what_this_means", "key_risks", "next_confirmation_to_watch"]:
+        assert field in payload
 
 
 def test_multi_timeframe_summary_endpoint_returns_all_timeframes() -> None:
@@ -145,11 +151,85 @@ def test_multi_timeframe_summary_endpoint_returns_all_timeframes() -> None:
     assert payload["multi_timeframe_bias"] in {"Bullish", "Bearish", "Neutral", "Mixed"}
     assert "timeframes" not in payload
     for row in payload["rows"]:
-        assert set(row.keys()) == {
-            "timeframe",
-            "overall_summary",
-            "moving_average_summary",
-            "indicator_summary",
-            "score",
-        }
+        assert {"timeframe", "overall_summary", "moving_average_summary", "indicator_summary", "score"}.issubset(row)
+        for field in ["confidence", "confidence_band", "qa_status", "trend_state", "momentum_state", "volatility_state", "signal_strength"]:
+            assert field in row
         assert isinstance(row["score"], int)
+
+
+def _summary(overall: str, confidence: int = 82, score: int = 70) -> dict:
+    direction = 1 if overall in {SUMMARY_STRONG_BUY, SUMMARY_BUY} else -1 if overall in {SUMMARY_STRONG_SELL, SUMMARY_SELL} else 0
+    return {
+        "pair": "EURUSD",
+        "timeframe": "1h",
+        "calculated_timestamp": "2026-01-01T00:00:00+00:00",
+        "latest_close": 1.1,
+        "moving_average_summary": overall,
+        "indicator_summary": overall,
+        "overall_summary": overall,
+        "score": score * direction if direction else 0,
+        "confidence": confidence,
+        "scoring_breakdown": {
+            "trend_score": 18 * direction,
+            "moving_average_score": 22 * direction,
+            "indicator_score": 20 * direction,
+            "momentum_score": 12 * direction,
+            "volatility_quality_score": 6 if direction else 0,
+            "combined_score": score * direction if direction else 0,
+        },
+        "reasons": {
+            "moving_average": ["Moving averages are aligned."],
+            "indicators": ["Indicators confirm direction."],
+            "overall": ["Overall structure is aligned."],
+        },
+    }
+
+
+def test_aligned_multi_timeframe_setup_returns_trade() -> None:
+    summaries = {tf: _summary(SUMMARY_STRONG_BUY, confidence=84) for tf in SUPPORTED_TIMEFRAMES}
+
+    decision = build_multi_timeframe_decision(
+        pair="EURUSD",
+        primary_timeframe="1h",
+        summaries=summaries,
+        tradability={"tradable": True, "spread_status": "NORMAL", "price_reconciliation_status": "PASS"},
+    )
+
+    assert decision["decision"] == "TRADE"
+    assert decision["alignment_score"] == 100
+    assert decision["mtf_conflict"] is False
+
+
+def test_higher_timeframe_conflict_returns_review_or_avoid() -> None:
+    summaries = {
+        "5m": _summary(SUMMARY_BUY, confidence=76),
+        "15m": _summary(SUMMARY_BUY, confidence=76),
+        "1h": _summary(SUMMARY_STRONG_BUY, confidence=84),
+        "4h": _summary(SUMMARY_SELL, confidence=76),
+        "1d": _summary(SUMMARY_STRONG_SELL, confidence=84),
+    }
+
+    decision = build_multi_timeframe_decision(
+        pair="EURUSD",
+        primary_timeframe="1h",
+        summaries=summaries,
+        tradability={"tradable": True, "spread_status": "NORMAL", "price_reconciliation_status": "PASS"},
+    )
+
+    assert decision["mtf_conflict"] is True
+    assert decision["decision"] in {"REVIEW", "AVOID"}
+
+
+def test_weak_noisy_setup_returns_wait() -> None:
+    summaries = {tf: _summary(SUMMARY_NEUTRAL, confidence=52, score=0) for tf in SUPPORTED_TIMEFRAMES}
+
+    decision = build_multi_timeframe_decision(
+        pair="EURUSD",
+        primary_timeframe="1h",
+        summaries=summaries,
+        tradability={"tradable": True, "spread_status": "NORMAL", "price_reconciliation_status": "PASS"},
+    )
+
+    assert decision["decision"] == "WAIT"
+    assert decision["lower_timeframe_bias"] == "Neutral"
+    assert decision["higher_timeframe_bias"] == "Neutral"
