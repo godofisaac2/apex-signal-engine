@@ -12,6 +12,7 @@ from app.services.market_data_service import (
     MIN_CANDLES_PER_SERIES,
     MarketDataValidationError,
     get_candles,
+    get_deep_health_status,
     get_market_data_status,
     get_supported_pairs,
     get_supported_timeframes,
@@ -56,6 +57,11 @@ router = APIRouter()
 @router.get("/health")
 def health_check() -> dict[str, str]:
     return {"status": "healthy", "service": "apex-ai-signal-engine"}
+
+
+@router.get("/health/deep")
+def deep_health_check() -> dict[str, Any]:
+    return get_deep_health_status()
 
 
 @router.get("/pairs", response_model=PairsResponse)

@@ -122,6 +122,37 @@ def get_market_data_status() -> dict[str, Any]:
     }
 
 
+def get_deep_health_status() -> dict[str, Any]:
+    market_status = get_market_data_status()
+    mode = market_status.get("mode")
+    env_issues = []
+    if mode == "apex_http":
+        if not settings.apex_data_base_url:
+            env_issues.append("APEX_DATA_BASE_URL is required when MARKET_DATA_MODE=apex_http.")
+
+    apex_connectivity = None
+    if mode == "apex_http":
+        apex_connectivity = bool(market_status.get("supported_pairs")) and not bool(market_status.get("last_error"))
+
+    return {
+        "status": "healthy" if market_status.get("live_ready") or mode in {"mock", "csv"} else "degraded",
+        "service": "apex-ai-signal-engine",
+        "market_data_mode": mode,
+        "configured_market_data_mode": market_status.get("configured_mode"),
+        "apex_base_url": settings.apex_data_base_url if mode == "apex_http" else None,
+        "apex_connectivity": apex_connectivity,
+        "live_ready": bool(market_status.get("live_ready")),
+        "supported_pairs": market_status.get("supported_pairs", []),
+        "supported_timeframes": market_status.get("supported_timeframes", []),
+        "timeout_seconds": market_status.get("apex_timeout_seconds"),
+        "last_provider_error": market_status.get("last_error"),
+        "provider": market_status.get("provider"),
+        "validation": market_status.get("validation"),
+        "env_valid": not env_issues,
+        "env_issues": env_issues,
+    }
+
+
 def _normalized_mode(mode: str | None = None) -> str:
     configured_mode = str(mode or settings.market_data_mode or "mock").lower()
     if configured_mode not in ACCEPTED_MARKET_DATA_MODES:
