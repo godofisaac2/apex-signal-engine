@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from app.core.config import settings
 from app.services.data_providers import (
@@ -134,23 +135,41 @@ def get_deep_health_status() -> dict[str, Any]:
     if mode == "apex_http":
         apex_connectivity = bool(market_status.get("supported_pairs")) and not bool(market_status.get("last_error"))
 
+    apex_timeout_seconds = market_status.get("apex_timeout_seconds")
+    last_error = market_status.get("last_error")
     return {
         "status": "healthy" if market_status.get("live_ready") or mode in {"mock", "csv"} else "degraded",
         "service": "apex-ai-signal-engine",
         "market_data_mode": mode,
         "configured_market_data_mode": market_status.get("configured_mode"),
-        "apex_base_url": settings.apex_data_base_url if mode == "apex_http" else None,
+        "provider": market_status.get("provider"),
+        "apex_base_url": _safe_base_url(settings.apex_data_base_url) if mode == "apex_http" else None,
+        "apex_timeout_seconds": apex_timeout_seconds,
         "apex_connectivity": apex_connectivity,
         "live_ready": bool(market_status.get("live_ready")),
         "supported_pairs": market_status.get("supported_pairs", []),
         "supported_timeframes": market_status.get("supported_timeframes", []),
-        "timeout_seconds": market_status.get("apex_timeout_seconds"),
-        "last_provider_error": market_status.get("last_error"),
-        "provider": market_status.get("provider"),
+        "last_error": last_error,
+        "warnings": env_issues,
         "validation": market_status.get("validation"),
         "env_valid": not env_issues,
         "env_issues": env_issues,
+        "timeout_seconds": apex_timeout_seconds,
+        "last_provider_error": last_error,
     }
+
+
+def _safe_base_url(value: str | None) -> str | None:
+    if not value:
+        return value
+    try:
+        parsed = urlsplit(value)
+        host = parsed.hostname or ""
+        if parsed.port:
+            host = f"{host}:{parsed.port}"
+        return urlunsplit((parsed.scheme, host, parsed.path.rstrip("/"), "", ""))
+    except ValueError:
+        return ""
 
 
 def _normalized_mode(mode: str | None = None) -> str:

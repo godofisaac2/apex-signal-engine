@@ -56,10 +56,14 @@ def test_deep_health_returns_expected_structure_for_apex_http(monkeypatch) -> No
     assert response.status_code == 200
     assert payload["service"] == "apex-ai-signal-engine"
     assert payload["market_data_mode"] == "apex_http"
+    assert payload["provider"] == "ApexHttpMarketDataProvider"
     assert payload["apex_base_url"] == "http://apex.test"
+    assert payload["apex_timeout_seconds"] == 20
     assert payload["apex_connectivity"] is True
     assert payload["live_ready"] is True
     assert payload["supported_pairs"] == ["EURUSD", "GBPUSD"]
+    assert payload["supported_timeframes"]
+    assert payload["last_error"] is None
     assert payload["timeout_seconds"] == 20
     assert payload["last_provider_error"] is None
     assert payload["env_valid"] is True
@@ -78,3 +82,33 @@ def test_deep_health_validates_required_apex_http_env(monkeypatch) -> None:
     assert payload["market_data_mode"] == "apex_http"
     assert payload["env_valid"] is False
     assert "APEX_DATA_BASE_URL is required" in payload["env_issues"][0]
+    assert "APEX_DATA_BASE_URL is required" in payload["warnings"][0]
+
+
+def test_deep_health_does_not_expose_secrets(monkeypatch) -> None:
+    def fake_get(url, params=None, timeout=None):
+        return FakeApexResponse({"pairs": [{"apex_symbol": "EUR_USD", "engine_symbol": "EURUSD"}]})
+
+    secret_user = "secret-user"
+    secret_password = "secret-password"
+    secret_query = "secret-token"
+    monkeypatch.setattr(settings, "market_data_mode", "apex_http")
+    monkeypatch.setattr(
+        settings,
+        "apex_data_base_url",
+        f"http://{secret_user}:{secret_password}@apex.test:8000?api_key={secret_query}",
+    )
+    monkeypatch.setattr(settings, "live_data_api_key", secret_query)
+    monkeypatch.setattr(settings, "telegram_bot_token", "telegram-secret")
+    monkeypatch.setattr(apex_http_provider.requests, "get", fake_get)
+
+    response = client.get("/api/v1/health/deep")
+    body = response.text
+    payload = response.json()
+
+    assert response.status_code == 200
+    assert payload["apex_base_url"] == "http://apex.test:8000"
+    assert secret_user not in body
+    assert secret_password not in body
+    assert secret_query not in body
+    assert "telegram-secret" not in body
