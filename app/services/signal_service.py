@@ -4,8 +4,10 @@ from typing import Any
 
 import pandas as pd
 
+from app.core.config import settings
 from app.services.indicator_service import calculate_indicators
 from app.services.market_data_service import MIN_CANDLES_PER_SERIES, SUPPORTED_PAIRS, SUPPORTED_TIMEFRAMES, get_candles
+from app.services.price_reconciliation_service import reconcile_latest_price
 from app.services.technical_summary_service import (
     SUMMARY_BUY,
     SUMMARY_NEUTRAL,
@@ -105,6 +107,8 @@ def build_signal(
         "publish_eligible": _publish_eligible(status, overall_summary, confidence, trade_levels),
         "warnings": _build_warnings(status, overall_summary, confidence, indicators, trade_levels),
     }
+    if settings.enable_price_reconciliation:
+        signal.update(_build_reconciliation_metadata(pair=pair, timeframe=timeframe))
     return signal
 
 
@@ -313,3 +317,23 @@ def _price_precision(pair: str) -> int:
     if pair.endswith("JPY"):
         return 3
     return 5
+
+
+def _build_reconciliation_metadata(pair: str, timeframe: str) -> dict[str, str | float | None]:
+    try:
+        reconciliation = reconcile_latest_price(pair=pair, timeframe=timeframe)
+    except Exception as exc:
+        return {
+            "price_reconciliation_status": "WARNING",
+            "price_deviation_pips": None,
+            "price_reconciliation_warning": f"Price reconciliation unavailable: {exc}",
+        }
+
+    warning = None
+    if reconciliation["status"] != "OK":
+        warning = reconciliation["message"]
+    return {
+        "price_reconciliation_status": reconciliation["status"],
+        "price_deviation_pips": reconciliation["deviation_pips"],
+        "price_reconciliation_warning": warning,
+    }

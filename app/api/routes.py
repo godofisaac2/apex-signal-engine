@@ -34,6 +34,7 @@ from app.services.outcome_service import (
     get_tracked_outcome,
     get_tracked_outcomes,
 )
+from app.services.price_reconciliation_service import reconcile_latest_price
 from app.services.scanner_service import ScannerValidationError, scan_market
 from app.services.signal_history_service import (
     SignalHistoryNotFoundError,
@@ -64,6 +65,14 @@ def supported_pairs() -> dict[str, list[str]]:
 @router.get("/market-data/status")
 def market_data_status() -> dict[str, Any]:
     return get_market_data_status()
+
+
+@router.get("/market-data/reconciliation/{pair}")
+def market_data_reconciliation(pair: str, timeframe: str = Query(default="1h")) -> dict[str, Any]:
+    try:
+        return reconcile_latest_price(pair=pair, timeframe=timeframe)
+    except MarketDataValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/candles/{pair}", response_model=CandlesResponse)

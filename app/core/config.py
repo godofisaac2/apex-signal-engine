@@ -24,12 +24,21 @@ class Settings(BaseModel):
     live_data_api_key: Optional[str] = None
     live_data_base_url: Optional[str] = None
     live_data_auth_mode: str = "bearer"
+    enable_price_reconciliation: bool = False
+    reference_data_mode: str = "mock"
+    max_price_deviation_pips: float = 3.0
 
 
 def _load_settings() -> Settings:
     cors_origins = os.getenv("APEX_CORS_ORIGINS", "*")
     allow_credentials = os.getenv("APEX_CORS_ALLOW_CREDENTIALS", "false").lower() == "true"
     telegram_dry_run = os.getenv("TELEGRAM_DRY_RUN", "true").lower() in {"1", "true", "yes", "on"}
+    enable_price_reconciliation = os.getenv("ENABLE_PRICE_RECONCILIATION", "false").lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
 
     return Settings(
         cors_origins=[origin.strip() for origin in cors_origins.split(",") if origin.strip()],
@@ -43,6 +52,9 @@ def _load_settings() -> Settings:
         live_data_api_key=os.getenv("LIVE_DATA_API_KEY"),
         live_data_base_url=os.getenv("LIVE_DATA_BASE_URL"),
         live_data_auth_mode=os.getenv("LIVE_DATA_AUTH_MODE", "bearer").lower(),
+        enable_price_reconciliation=enable_price_reconciliation,
+        reference_data_mode=os.getenv("REFERENCE_DATA_MODE", "mock").lower(),
+        max_price_deviation_pips=float(os.getenv("MAX_PRICE_DEVIATION_PIPS", "3")),
     )
 
 

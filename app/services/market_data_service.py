@@ -29,28 +29,35 @@ def get_supported_timeframes() -> list[str]:
     return list(SUPPORTED_TIMEFRAMES)
 
 
-def get_candles(pair: str, timeframe: str, limit: int = DEFAULT_CANDLE_LIMIT) -> list[dict[str, str | float]]:
-    provider = get_market_data_provider()
+def get_candles(
+    pair: str,
+    timeframe: str,
+    limit: int = DEFAULT_CANDLE_LIMIT,
+    mode: str | None = None,
+) -> list[dict[str, str | float]]:
+    provider = get_market_data_provider(mode=mode)
     return provider.get_candles(pair=pair, timeframe=timeframe, limit=limit)
 
 
-def get_latest_price(pair: str, timeframe: str = "1h") -> float:
-    provider = get_market_data_provider()
+def get_latest_price(pair: str, timeframe: str = "1h", mode: str | None = None) -> float:
+    provider = get_market_data_provider(mode=mode)
     return provider.get_latest_price(pair=pair, timeframe=timeframe)
 
 
-def get_market_data_provider() -> MockMarketDataProvider | CsvMarketDataProvider | LiveMarketDataProviderStub | LiveHttpMarketDataProvider:
-    mode = _normalized_mode()
-    if mode == "csv":
+def get_market_data_provider(
+    mode: str | None = None,
+) -> MockMarketDataProvider | CsvMarketDataProvider | LiveMarketDataProviderStub | LiveHttpMarketDataProvider:
+    normalized_mode = _normalized_mode(mode)
+    if normalized_mode == "csv":
         return CsvMarketDataProvider(settings.market_data_csv_path)
-    if mode == "live":
+    if normalized_mode == "live":
         return LiveHttpMarketDataProvider(
             provider_name=settings.live_data_provider_name,
             base_url=settings.live_data_base_url,
             api_key=settings.live_data_api_key,
             auth_mode=settings.live_data_auth_mode,
         )
-    if mode == "live_stub":
+    if normalized_mode == "live_stub":
         return LiveMarketDataProviderStub(settings.live_data_provider_name)
     return MockMarketDataProvider()
 
@@ -92,11 +99,11 @@ def get_market_data_status() -> dict[str, Any]:
     }
 
 
-def _normalized_mode() -> str:
-    mode = str(settings.market_data_mode or "mock").lower()
-    if mode not in ACCEPTED_MARKET_DATA_MODES:
+def _normalized_mode(mode: str | None = None) -> str:
+    configured_mode = str(mode or settings.market_data_mode or "mock").lower()
+    if configured_mode not in ACCEPTED_MARKET_DATA_MODES:
         return "mock"
-    return mode
+    return configured_mode
 
 
 def _provider_configured(

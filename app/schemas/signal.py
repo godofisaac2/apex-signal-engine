@@ -26,6 +26,9 @@ class SignalResponse(BaseModel):
     quality_grade: str
     publish_eligible: bool
     warnings: List[str]
+    price_reconciliation_status: Optional[str] = None
+    price_deviation_pips: Optional[float] = None
+    price_reconciliation_warning: Optional[str] = None
 
 
 class SignalsResponse(BaseModel):
