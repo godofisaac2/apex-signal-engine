@@ -6,7 +6,7 @@ import pandas as pd
 
 from app.core.config import settings
 from app.services.indicator_service import calculate_indicators
-from app.services.market_data_service import MIN_CANDLES_PER_SERIES, SUPPORTED_PAIRS, SUPPORTED_TIMEFRAMES, get_candles
+from app.services.market_data_service import MIN_CANDLES_PER_SERIES, SUPPORTED_TIMEFRAMES, get_candles, get_supported_pairs
 from app.services.price_reconciliation_service import reconcile_latest_price
 from app.services.technical_summary_service import (
     SUMMARY_BUY,
@@ -37,7 +37,7 @@ class SignalNotFoundError(ValueError):
 
 def get_signals() -> list[dict[str, Any]]:
     signals = []
-    for pair in SUPPORTED_PAIRS:
+    for pair in get_supported_pairs():
         for timeframe in SUPPORTED_TIMEFRAMES:
             signals.append(get_signal(pair=pair, timeframe=timeframe))
     return signals

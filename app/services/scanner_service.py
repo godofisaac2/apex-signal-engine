@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services.market_data_service import SUPPORTED_PAIRS
+from app.services.market_data_service import get_supported_pairs
 from app.services.signal_history_service import record_signals_history
 from app.services.signal_service import DIRECTION_BUY, DIRECTION_SELL, get_signal
 
@@ -43,7 +43,7 @@ def scan_market(
 
 
 def _get_timeframe_signals(timeframe: str) -> list[dict[str, Any]]:
-    return [get_signal(pair=pair, timeframe=timeframe) for pair in SUPPORTED_PAIRS]
+    return [get_signal(pair=pair, timeframe=timeframe) for pair in get_supported_pairs()]
 
 
 def _scanner_item(signal: dict[str, Any]) -> dict[str, Any]:

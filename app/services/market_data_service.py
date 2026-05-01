@@ -4,11 +4,13 @@ from typing import Any
 
 from app.core.config import settings
 from app.services.data_providers import (
+    APEX_HTTP_MESSAGE,
     DEFAULT_CANDLE_LIMIT,
     LIVE_PROVIDER_NOT_CONFIGURED,
     MIN_CANDLES_PER_SERIES,
     SUPPORTED_PAIRS,
     SUPPORTED_TIMEFRAMES,
+    ApexHttpMarketDataProvider,
     CsvMarketDataProvider,
     LiveHttpMarketDataProvider,
     LiveMarketDataProviderStub,
@@ -18,10 +20,13 @@ from app.services.data_providers import (
 )
 
 
-ACCEPTED_MARKET_DATA_MODES = {"mock", "csv", "live_stub", "live"}
+ACCEPTED_MARKET_DATA_MODES = {"mock", "csv", "live_stub", "live", "apex_http"}
 
 
 def get_supported_pairs() -> list[str]:
+    provider = get_market_data_provider()
+    if isinstance(provider, ApexHttpMarketDataProvider):
+        return provider.get_supported_pairs()
     return list(SUPPORTED_PAIRS)
 
 
@@ -46,8 +51,13 @@ def get_latest_price(pair: str, timeframe: str = "1h", mode: str | None = None) 
 
 def get_market_data_provider(
     mode: str | None = None,
-) -> MockMarketDataProvider | CsvMarketDataProvider | LiveMarketDataProviderStub | LiveHttpMarketDataProvider:
+) -> MockMarketDataProvider | CsvMarketDataProvider | LiveMarketDataProviderStub | LiveHttpMarketDataProvider | ApexHttpMarketDataProvider:
     normalized_mode = _normalized_mode(mode)
+    if normalized_mode == "apex_http":
+        return ApexHttpMarketDataProvider(
+            base_url=settings.apex_data_base_url,
+            timeout_seconds=settings.apex_data_timeout_seconds,
+        )
     if normalized_mode == "csv":
         return CsvMarketDataProvider(settings.market_data_csv_path)
     if normalized_mode == "live":
@@ -78,18 +88,29 @@ def get_market_data_status() -> dict[str, Any]:
     api_key_present = bool(getattr(settings, "live_data_api_key", None))
     last_error = getattr(provider, "last_error", None)
     live_ready = isinstance(provider, LiveHttpMarketDataProvider) and configured and validation["valid"]
+    supported_pairs = list(SUPPORTED_PAIRS)
+    if isinstance(provider, ApexHttpMarketDataProvider):
+        try:
+            supported_pairs = provider.get_supported_pairs()
+        except MarketDataValidationError:
+            supported_pairs = []
 
     if isinstance(provider, LiveHttpMarketDataProvider) and not configured:
         message = LIVE_PROVIDER_NOT_CONFIGURED
         last_error = LIVE_PROVIDER_NOT_CONFIGURED
+    if isinstance(provider, ApexHttpMarketDataProvider):
+        message = APEX_HTTP_MESSAGE if validation["valid"] else validation["message"]
+        last_error = None if validation["valid"] else validation["message"]
+        live_ready = validation["valid"]
 
     return {
         "mode": mode,
         "configured_mode": configured_mode,
         "provider": provider.__class__.__name__,
-        "supported_pairs": get_supported_pairs(),
+        "supported_pairs": supported_pairs,
         "supported_timeframes": get_supported_timeframes(),
         "live_ready": live_ready,
+        "apex_base_url": settings.apex_data_base_url if isinstance(provider, ApexHttpMarketDataProvider) else None,
         "configured": configured,
         "base_url_present": base_url_present,
         "api_key_present": api_key_present,
@@ -107,8 +128,10 @@ def _normalized_mode(mode: str | None = None) -> str:
 
 
 def _provider_configured(
-    provider: MockMarketDataProvider | CsvMarketDataProvider | LiveMarketDataProviderStub | LiveHttpMarketDataProvider,
+    provider: MockMarketDataProvider | CsvMarketDataProvider | LiveMarketDataProviderStub | LiveHttpMarketDataProvider | ApexHttpMarketDataProvider,
 ) -> bool:
+    if isinstance(provider, ApexHttpMarketDataProvider):
+        return bool(provider.base_url)
     if isinstance(provider, LiveHttpMarketDataProvider):
         return provider.configured
     if isinstance(provider, LiveMarketDataProviderStub):
@@ -119,7 +142,7 @@ def _provider_configured(
 
 
 def _provider_validation_status(
-    provider: MockMarketDataProvider | CsvMarketDataProvider | LiveMarketDataProviderStub | LiveHttpMarketDataProvider,
+    provider: MockMarketDataProvider | CsvMarketDataProvider | LiveMarketDataProviderStub | LiveHttpMarketDataProvider | ApexHttpMarketDataProvider,
 ) -> dict[str, Any]:
     if isinstance(provider, LiveMarketDataProviderStub):
         return {"valid": False, "message": provider.message, "candle_count": 0}
@@ -131,6 +154,17 @@ def _provider_validation_status(
             "message": "Live provider configured; candle validation runs on fetch.",
             "candle_count": 0,
         }
+    if isinstance(provider, ApexHttpMarketDataProvider):
+        try:
+            pairs = provider.get_supported_pairs()
+            return {
+                "valid": True,
+                "message": APEX_HTTP_MESSAGE,
+                "candle_count": 0,
+                "supported_pair_count": len(pairs),
+            }
+        except MarketDataValidationError as exc:
+            return {"valid": False, "message": str(exc), "candle_count": 0, "supported_pair_count": 0}
     try:
         candles = provider.get_candles(pair=SUPPORTED_PAIRS[0], timeframe="1h", limit=50)
         return validate_candle_data(candles, minimum=50)

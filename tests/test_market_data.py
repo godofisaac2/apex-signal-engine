@@ -3,9 +3,10 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 import app.services.data_providers.live_http_provider as live_http_provider
+import app.services.data_providers.apex_http_provider as apex_http_provider
 from app.core.config import settings
 from app.main import app
-from app.services.data_providers import LIVE_PROVIDER_NOT_CONFIGURED, LiveHttpMarketDataProvider
+from app.services.data_providers import LIVE_PROVIDER_NOT_CONFIGURED, ApexHttpMarketDataProvider, LiveHttpMarketDataProvider
 from app.services.market_data_service import SUPPORTED_PAIRS, SUPPORTED_TIMEFRAMES, get_candles, get_market_data_status
 
 
@@ -13,6 +14,17 @@ client = TestClient(app)
 
 
 class FakeLiveResponse:
+    def __init__(self, payload) -> None:
+        self._payload = payload
+
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self):
+        return self._payload
+
+
+class FakeApexResponse:
     def __init__(self, payload) -> None:
         self._payload = payload
 
@@ -37,6 +49,16 @@ def _live_candles(count: int = 50) -> list[dict[str, float | str]]:
             }
         )
     return candles
+
+
+def _apex_pairs() -> dict:
+    return {
+        "pairs": [
+            {"apex_symbol": "EUR_USD", "engine_symbol": "EURUSD", "display": "EUR/USD", "category": "FX"},
+            {"apex_symbol": "XAU_USD", "engine_symbol": "XAUUSD", "display": "XAU/USD", "category": "METAL"},
+        ],
+        "source": "Apex DataManager",
+    }
 
 
 def test_supported_pairs_endpoint() -> None:
@@ -222,3 +244,117 @@ def test_market_data_status_reflects_live_mode_config(monkeypatch) -> None:
     assert status["base_url_present"] is True
     assert status["api_key_present"] is True
     assert status["validation"]["message"] == "Live provider configured; candle validation runs on fetch."
+
+
+def test_apex_provider_normalizes_pair_list(monkeypatch) -> None:
+    def fake_get(url, params=None, timeout=None):
+        assert url == "http://apex.test/api/market-data/pairs"
+        assert timeout == 5
+        return FakeApexResponse(_apex_pairs())
+
+    monkeypatch.setattr(apex_http_provider.requests, "get", fake_get)
+    provider = ApexHttpMarketDataProvider(base_url="http://apex.test", timeout_seconds=5)
+
+    assert provider.get_supported_pairs() == ["EURUSD", "XAUUSD"]
+
+
+def test_apex_provider_normalizes_candle_response(monkeypatch) -> None:
+    def fake_get(url, params=None, timeout=None):
+        if url.endswith("/pairs"):
+            return FakeApexResponse(_apex_pairs())
+        assert url == "http://apex.test/api/market-data/candles/EURUSD"
+        assert params == {"timeframe": "1h", "limit": 50}
+        return FakeApexResponse(
+            {
+                "pair": "EURUSD",
+                "apex_symbol": "EUR_USD",
+                "timeframe": "1h",
+                "candles": _live_candles(50),
+            }
+        )
+
+    monkeypatch.setattr(apex_http_provider.requests, "get", fake_get)
+    provider = ApexHttpMarketDataProvider(base_url="http://apex.test", timeout_seconds=5)
+
+    candles = provider.get_candles("EUR_USD", "1h", 50)
+
+    assert len(candles) == 50
+    assert set(candles[0]) == {"timestamp", "open", "high", "low", "close"}
+    assert isinstance(candles[0]["close"], float)
+
+
+def test_apex_provider_latest_price_response(monkeypatch) -> None:
+    def fake_get(url, params=None, timeout=None):
+        if url.endswith("/pairs"):
+            return FakeApexResponse(_apex_pairs())
+        assert url == "http://apex.test/api/market-data/latest/EURUSD"
+        return FakeApexResponse(
+            {
+                "pair": "EURUSD",
+                "apex_symbol": "EUR_USD",
+                "bid": 1.1,
+                "ask": 1.1002,
+                "mid": 1.1001,
+                "spread": 0.0002,
+                "spread_pips": 2.0,
+                "broker_tick": True,
+                "tradable": True,
+                "source": "BROKER",
+            }
+        )
+
+    monkeypatch.setattr(apex_http_provider.requests, "get", fake_get)
+    provider = ApexHttpMarketDataProvider(base_url="http://apex.test", timeout_seconds=5)
+
+    assert provider.get_latest_price("EUR/USD") == 1.1001
+    assert provider.latest_metadata["EURUSD"]["bid"] == 1.1
+    assert provider.latest_metadata["EURUSD"]["broker_tick"] is True
+
+
+def test_market_data_status_reflects_apex_http_mode(monkeypatch) -> None:
+    def fake_get(url, params=None, timeout=None):
+        return FakeApexResponse(_apex_pairs())
+
+    monkeypatch.setattr(settings, "market_data_mode", "apex_http")
+    monkeypatch.setattr(settings, "apex_data_base_url", "http://apex.test")
+    monkeypatch.setattr(apex_http_provider.requests, "get", fake_get)
+
+    status = get_market_data_status()
+
+    assert status["mode"] == "apex_http"
+    assert status["provider"] == "ApexHttpMarketDataProvider"
+    assert status["apex_base_url"] == "http://apex.test"
+    assert status["live_ready"] is True
+    assert status["supported_pairs"] == ["EURUSD", "XAUUSD"]
+    assert status["message"] == "Using Apex platform market data endpoints."
+
+
+def test_pairs_endpoint_respects_apex_supported_pairs(monkeypatch) -> None:
+    def fake_get(url, params=None, timeout=None):
+        return FakeApexResponse(_apex_pairs())
+
+    monkeypatch.setattr(settings, "market_data_mode", "apex_http")
+    monkeypatch.setattr(settings, "apex_data_base_url", "http://apex.test")
+    monkeypatch.setattr(apex_http_provider.requests, "get", fake_get)
+
+    response = client.get("/api/v1/pairs")
+
+    assert response.status_code == 200
+    assert response.json()["pairs"] == ["EURUSD", "XAUUSD"]
+
+
+def test_apex_http_status_is_controlled_when_apex_is_down(monkeypatch) -> None:
+    def fake_get(url, params=None, timeout=None):
+        raise apex_http_provider.requests.ConnectionError("connection refused")
+
+    monkeypatch.setattr(settings, "market_data_mode", "apex_http")
+    monkeypatch.setattr(settings, "apex_data_base_url", "http://apex.test")
+    monkeypatch.setattr(apex_http_provider.requests, "get", fake_get)
+
+    status = get_market_data_status()
+
+    assert status["mode"] == "apex_http"
+    assert status["provider"] == "ApexHttpMarketDataProvider"
+    assert status["live_ready"] is False
+    assert status["supported_pairs"] == []
+    assert "Apex platform market data endpoints are unavailable" in status["message"]

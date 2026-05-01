@@ -7,6 +7,12 @@ from app.services.data_providers.base import (
     MarketDataValidationError,
     validate_candle_data,
 )
+from app.services.data_providers.apex_http_provider import (
+    APEX_HTTP_MESSAGE,
+    APEX_HTTP_UNAVAILABLE,
+    ApexHttpMarketDataProvider,
+    normalize_apex_candles,
+)
 from app.services.data_providers.csv_provider import CsvMarketDataProvider
 from app.services.data_providers.live_http_provider import (
     LIVE_PROVIDER_NOT_CONFIGURED,
@@ -17,6 +23,9 @@ from app.services.data_providers.live_provider_stub import LiveMarketDataProvide
 from app.services.data_providers.mock_provider import MockMarketDataProvider
 
 __all__ = [
+    "APEX_HTTP_MESSAGE",
+    "APEX_HTTP_UNAVAILABLE",
+    "ApexHttpMarketDataProvider",
     "CsvMarketDataProvider",
     "DEFAULT_CANDLE_LIMIT",
     "LIVE_PROVIDER_NOT_CONFIGURED",
@@ -29,5 +38,6 @@ __all__ = [
     "SUPPORTED_PAIRS",
     "SUPPORTED_TIMEFRAMES",
     "adapt_live_candle_response",
+    "normalize_apex_candles",
     "validate_candle_data",
 ]

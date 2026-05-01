@@ -59,7 +59,10 @@ def health_check() -> dict[str, str]:
 
 @router.get("/pairs", response_model=PairsResponse)
 def supported_pairs() -> dict[str, list[str]]:
-    return {"pairs": get_supported_pairs()}
+    try:
+        return {"pairs": get_supported_pairs()}
+    except MarketDataValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/market-data/status")
@@ -133,7 +136,10 @@ def multi_timeframe_technical_summary(pair: str) -> dict[str, Any]:
 
 @router.get("/signals", response_model=SignalsResponse)
 def signals() -> dict[str, Any]:
-    signal_data = get_signals()
+    try:
+        signal_data = get_signals()
+    except MarketDataValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     record_signals_history(signal_data)
     return {
         "count": len(signal_data),
