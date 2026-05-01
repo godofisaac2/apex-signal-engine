@@ -17,6 +17,8 @@ def _signal(
     signal_strength: str = "BUY",
     status: str = "WATCHLIST",
     risk_reward: Optional[float] = 2.0,
+    publish_eligible: bool = False,
+    quality_grade: Optional[str] = None,
 ) -> dict:
     return {
         "pair": pair,
@@ -28,9 +30,12 @@ def _signal(
         "status": status,
         "confidence_band": "HIGH_CONVICTION" if confidence >= 80 else "MODERATE",
         "qa_status": "PASS",
-        "publish_eligible": False,
-        "publish_blockers": ["Only ACTIVE signals can be published."],
-        "quality_grade": "A" if confidence >= 80 else "C",
+        "publish_eligible": publish_eligible,
+        "publish_blockers": [] if publish_eligible else ["Only ACTIVE signals can be published."],
+        "conflict_count": 0,
+        "severe_conflict": False,
+        "late_entry_warning": False,
+        "quality_grade": quality_grade or ("A" if confidence >= 80 else "C"),
     }
 
 
@@ -94,12 +99,18 @@ def test_scanner_endpoint_returns_ranked_opportunities() -> None:
         "qa_status",
         "publish_eligible",
         "publish_blockers",
+        "conflict_count",
+        "severe_conflict",
+        "late_entry_warning",
         "quality_grade",
         "data_available",
     }
     assert item["qa_status"] in {"PASS", "REVIEW", "FAIL"}
     assert item["confidence_band"] in {"INSTITUTIONAL_GRADE", "HIGH_CONVICTION", "MODERATE", "LOW", "AVOID"}
     assert isinstance(item["publish_blockers"], list)
+    assert isinstance(item["conflict_count"], int)
+    assert isinstance(item["severe_conflict"], bool)
+    assert isinstance(item["late_entry_warning"], bool)
 
 
 def test_scanner_endpoint_applies_filters() -> None:
@@ -117,12 +128,33 @@ def test_scanner_endpoint_returns_integer_confidence_and_ranked_results() -> Non
 
     assert response.status_code == 200
     assert payload["opportunities"]
+    rank_tuples = [
+        (bool(item["publish_eligible"]), item["confidence"], {"A+": 5, "A": 4, "B": 3, "C": 2, "D": 1}.get(item["quality_grade"], 0))
+        for item in payload["opportunities"]
+    ]
+    assert rank_tuples == sorted(rank_tuples, reverse=True)
     confidences = [item["confidence"] for item in payload["opportunities"]]
-    assert confidences == sorted(confidences, reverse=True)
     assert all(isinstance(confidence, int) for confidence in confidences)
     assert all(0 <= confidence <= 100 for confidence in confidences)
     assert any(item["status"] in {"ACTIVE", "WATCHLIST"} for item in payload["opportunities"])
-    assert all("qa_status" in item and "confidence_band" in item and "publish_blockers" in item for item in payload["opportunities"])
+    assert all(
+        "qa_status" in item
+        and "confidence_band" in item
+        and "publish_blockers" in item
+        and "conflict_count" in item
+        for item in payload["opportunities"]
+    )
+
+
+def test_scanner_ranks_publishable_signals_first() -> None:
+    result = scan_market(
+        signals=[
+            _signal("EURUSD", DIRECTION_BUY, 92, status="ACTIVE", publish_eligible=False, quality_grade="A+"),
+            _signal("GBPUSD", DIRECTION_SELL, 82, status="ACTIVE", publish_eligible=True, quality_grade="A"),
+        ]
+    )
+
+    assert [item["pair"] for item in result["opportunities"]] == ["GBPUSD", "EURUSD"]
 
 
 def test_scanner_rejects_invalid_direction() -> None:

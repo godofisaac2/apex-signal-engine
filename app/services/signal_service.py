@@ -179,11 +179,13 @@ def build_signal(
         conflict_count=qa_analysis["conflict_count"],
         late_entry_warning=qa_analysis["late_entry_warning"],
     )
+    qa_status = _qa_status(status, confidence, qa_analysis)
     publish_blockers = _publish_blockers(
         status=status,
         confidence=confidence,
         data_available=True,
         severe_conflict=qa_analysis["severe_conflict"],
+        qa_status=qa_status,
         trade_levels=trade_levels,
     )
     warnings = _build_warnings(status, overall_summary, confidence, indicators, trade_levels)
@@ -209,7 +211,7 @@ def build_signal(
         "scoring_breakdown": scoring_breakdown,
         "quality_grade": _quality_grade(confidence, status),
         "publish_eligible": not publish_blockers,
-        "qa_status": _qa_status(status, confidence, qa_analysis),
+        "qa_status": qa_status,
         "conflict_count": qa_analysis["conflict_count"],
         "severe_conflict": qa_analysis["severe_conflict"],
         "late_entry_warning": qa_analysis["late_entry_warning"],
@@ -328,8 +330,6 @@ def _calibrated_confidence(
 ) -> int:
     confidence = _confidence_from_summary(overall_summary, technical_summary)
     confidence -= conflict_penalty
-    if late_entry_warning:
-        confidence -= 4
     if conflict_count >= 2:
         confidence = min(confidence, 78)
     if severe_conflict:
@@ -349,6 +349,7 @@ def _analyze_signal_quality(
     moving_average_score = int(breakdown.get("moving_average_score", 0))
     indicator_score = int(breakdown.get("indicator_score", 0))
     momentum_score = int(breakdown.get("momentum_score", 0))
+    volatility_quality_score = int(breakdown.get("volatility_quality_score", 0))
 
     conflict_count = 0
     severe_conflict = False
@@ -371,6 +372,11 @@ def _analyze_signal_quality(
         conflict_count += 1
         conflict_penalty += 5
         warnings.append("Momentum is flat or weak for the selected trade direction.")
+
+    if direction != DIRECTION_NEUTRAL and "volatility_quality_score" in breakdown and volatility_quality_score <= -6:
+        conflict_count += 1
+        conflict_penalty += 6
+        warnings.append("Volatility quality is unsuitable for a clean trade setup.")
 
     adx = indicators.get("adx")
     if adx is not None and adx >= 25:
@@ -438,7 +444,9 @@ def _confidence_band(confidence: int) -> str:
 def _qa_status(status: str, confidence: int, qa_analysis: dict[str, Any]) -> str:
     if status in {STATUS_NO_TRADE, STATUS_DATA_UNAVAILABLE} or qa_analysis["severe_conflict"] or confidence < 50:
         return "FAIL"
-    if qa_analysis["conflict_count"] > 0 or qa_analysis["late_entry_warning"] or confidence < 65:
+    if qa_analysis["conflict_count"] > 0 or confidence < 65:
+        return "REVIEW"
+    if qa_analysis["late_entry_warning"] and confidence < settings.signal_publish_confidence_threshold:
         return "REVIEW"
     return "PASS"
 
@@ -487,6 +495,7 @@ def _publish_blockers(
     confidence: int,
     data_available: bool,
     severe_conflict: bool,
+    qa_status: str,
     trade_levels: dict[str, float | str | None],
 ) -> list[str]:
     blockers = []
@@ -499,6 +508,8 @@ def _publish_blockers(
         blockers.append(f"Confidence is below the publish threshold of {threshold}%.")
     if severe_conflict:
         blockers.append("Severe technical conflict detected; manual review required.")
+    if qa_status != "PASS":
+        blockers.append(f"QA status is {qa_status}; only PASS signals can be published.")
     has_trade_plan = all(
         trade_levels.get(key) is not None
         for key in ("entry", "stop_loss", "take_profit_1", "take_profit_2")

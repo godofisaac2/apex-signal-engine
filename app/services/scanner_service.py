@@ -67,6 +67,9 @@ def _scanner_item(signal: dict[str, Any]) -> dict[str, Any]:
         "qa_status": signal.get("qa_status", "REVIEW"),
         "publish_eligible": bool(signal.get("publish_eligible", False)),
         "publish_blockers": list(signal.get("publish_blockers", [])),
+        "conflict_count": int(signal.get("conflict_count", 0)),
+        "severe_conflict": bool(signal.get("severe_conflict", False)),
+        "late_entry_warning": bool(signal.get("late_entry_warning", False)),
         "quality_grade": signal.get("quality_grade", "D"),
         "data_available": bool(signal.get("data_available", True)),
     }

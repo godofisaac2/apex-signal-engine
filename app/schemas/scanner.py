@@ -17,6 +17,9 @@ class ScannerItem(BaseModel):
     qa_status: str
     publish_eligible: bool
     publish_blockers: List[str]
+    conflict_count: int
+    severe_conflict: bool
+    late_entry_warning: bool
     quality_grade: str
     data_available: bool = True
 

@@ -199,6 +199,8 @@ def test_publish_eligibility_is_reserved_for_high_quality_active_signals() -> No
     assert all(signal["status"] == STATUS_ACTIVE for signal in eligible)
     assert all(signal["confidence"] >= 80 for signal in eligible)
     assert all(signal["signal_strength"] in {"STRONG_BUY", "STRONG_SELL"} for signal in eligible)
+    assert all(signal["qa_status"] == "PASS" for signal in eligible)
+    assert all(not signal["severe_conflict"] for signal in eligible)
 
 
 def test_conflicting_signal_gets_lower_confidence_than_aligned_signal() -> None:
@@ -240,6 +242,31 @@ def test_conflicting_signal_gets_lower_confidence_than_aligned_signal() -> None:
     assert conflicted["confidence"] < aligned["confidence"]
     assert conflicted["conflict_count"] > aligned["conflict_count"]
     assert conflicted["qa_status"] in {"REVIEW", "FAIL"}
+
+
+def test_aligned_signal_gets_pass_and_higher_confidence() -> None:
+    aligned = build_signal(
+        pair="EURUSD",
+        timeframe="1h",
+        indicators={**_indicators(), "adx": 30, "rsi": 56, "stochastic_k": 65, "stochastic_d": 50},
+        technical_summary={
+            **_technical_summary(SUMMARY_STRONG_BUY),
+            "confidence": 88,
+            "scoring_breakdown": {
+                "trend_score": 22,
+                "moving_average_score": 24,
+                "indicator_score": 18,
+                "momentum_score": 14,
+                "volatility_quality_score": 8,
+                "combined_score": 86,
+            },
+        },
+    )
+
+    assert aligned["qa_status"] == "PASS"
+    assert aligned["confidence"] >= 80
+    assert aligned["publish_eligible"] is True
+    assert aligned["publish_blockers"] == []
 
 
 def test_severe_conflict_blocks_publishing() -> None:
@@ -284,6 +311,32 @@ def test_late_entry_warning_reduces_confidence_without_always_blocking() -> None
     assert late["confidence"] < plain["confidence"]
     assert late["severe_conflict"] is False
     assert any("overbought" in warning for warning in late["warnings"])
+
+
+def test_unsuitable_volatility_adds_conflict_and_blocks_publish_review() -> None:
+    signal = build_signal(
+        pair="EURUSD",
+        timeframe="1h",
+        indicators={**_indicators(), "rsi": 58},
+        technical_summary={
+            **_technical_summary(SUMMARY_STRONG_BUY),
+            "confidence": 88,
+            "scoring_breakdown": {
+                "trend_score": 22,
+                "moving_average_score": 24,
+                "indicator_score": 18,
+                "momentum_score": 14,
+                "volatility_quality_score": -8,
+                "combined_score": 70,
+            },
+        },
+    )
+
+    assert signal["conflict_count"] == 1
+    assert signal["qa_status"] == "REVIEW"
+    assert signal["publish_eligible"] is False
+    assert any("Volatility quality" in warning for warning in signal["warnings"])
+    assert any("QA status is REVIEW" in blocker for blocker in signal["publish_blockers"])
 
 
 def test_publish_blockers_are_populated_when_not_publish_eligible() -> None:
