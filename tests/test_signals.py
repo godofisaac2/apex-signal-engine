@@ -65,6 +65,7 @@ def test_buy_signal_structure_and_risk_reward_calculation() -> None:
         "quality_grade",
         "publish_eligible",
         "warnings",
+        "data_available",
     }
     assert signal["direction"] == DIRECTION_BUY
     assert signal["status"] == STATUS_ACTIVE

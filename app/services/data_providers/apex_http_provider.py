@@ -18,6 +18,21 @@ APEX_HTTP_MESSAGE = "Using Apex platform market data endpoints."
 APEX_HTTP_UNAVAILABLE = "Apex platform market data endpoints are unavailable."
 
 
+class ApexCandleUnavailableError(MarketDataValidationError):
+    def __init__(
+        self,
+        pair: str,
+        timeframe: str,
+        message: str,
+        hint: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.pair = pair
+        self.timeframe = timeframe
+        self.message = message
+        self.hint = hint
+
+
 class ApexHttpMarketDataProvider:
     ENGINE_TO_APEX = {
         "EURUSD": "EUR_USD",
@@ -70,12 +85,26 @@ class ApexHttpMarketDataProvider:
             f"/api/market-data/candles/{normalized_pair}",
             params={"timeframe": timeframe, "limit": limit},
         )
+        if isinstance(payload, dict) and payload.get("available") is False:
+            error = str(payload.get("error") or "Candle data unavailable from Apex provider.")
+            hint = payload.get("hint")
+            self.last_error = error
+            raise ApexCandleUnavailableError(
+                pair=normalized_pair,
+                timeframe=timeframe,
+                message=error,
+                hint=str(hint) if hint else None,
+            )
         raw_candles = payload.get("candles") if isinstance(payload, dict) else None
         candles = normalize_apex_candles(raw_candles)
         validation = validate_candle_data(candles, minimum=min(50, limit))
         if not validation["valid"]:
             self.last_error = f"Apex candle validation failed: {validation['message']}"
-            raise MarketDataValidationError(self.last_error)
+            raise ApexCandleUnavailableError(
+                pair=normalized_pair,
+                timeframe=timeframe,
+                message=self.last_error,
+            )
         return candles[-limit:]
 
     def get_latest_price(self, pair: str, timeframe: str = "1h") -> float:

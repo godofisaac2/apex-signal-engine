@@ -18,6 +18,7 @@ class SignalResponse(BaseModel):
     take_profit_1: Optional[float]
     take_profit_2: Optional[float]
     risk_reward: Optional[str]
+    reason: Optional[List[str]] = None
     reasons: List[str]
     invalidation: str
     status: str
@@ -26,6 +27,7 @@ class SignalResponse(BaseModel):
     quality_grade: str
     publish_eligible: bool
     warnings: List[str]
+    data_available: bool = True
     price_reconciliation_status: Optional[str] = None
     price_deviation_pips: Optional[float] = None
     price_reconciliation_warning: Optional[str] = None

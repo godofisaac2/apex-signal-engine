@@ -10,6 +10,7 @@ from app.services.data_providers.base import (
 from app.services.data_providers.apex_http_provider import (
     APEX_HTTP_MESSAGE,
     APEX_HTTP_UNAVAILABLE,
+    ApexCandleUnavailableError,
     ApexHttpMarketDataProvider,
     normalize_apex_candles,
 )
@@ -25,6 +26,7 @@ from app.services.data_providers.mock_provider import MockMarketDataProvider
 __all__ = [
     "APEX_HTTP_MESSAGE",
     "APEX_HTTP_UNAVAILABLE",
+    "ApexCandleUnavailableError",
     "ApexHttpMarketDataProvider",
     "CsvMarketDataProvider",
     "DEFAULT_CANDLE_LIMIT",

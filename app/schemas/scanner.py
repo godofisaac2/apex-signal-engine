@@ -13,6 +13,7 @@ class ScannerItem(BaseModel):
     price: Optional[float]
     risk_level: str
     status: str
+    data_available: bool = True
 
 
 class ScannerResponse(BaseModel):

@@ -5,6 +5,7 @@ from typing import Any
 from app.core.config import settings
 from app.services.data_providers import (
     APEX_HTTP_MESSAGE,
+    ApexCandleUnavailableError,
     DEFAULT_CANDLE_LIMIT,
     LIVE_PROVIDER_NOT_CONFIGURED,
     MIN_CANDLES_PER_SERIES,
@@ -157,14 +158,39 @@ def _provider_validation_status(
     if isinstance(provider, ApexHttpMarketDataProvider):
         try:
             pairs = provider.get_supported_pairs()
+            usable_pairs = []
+            unavailable_pairs = []
+            for pair in pairs:
+                try:
+                    candles = provider.get_candles(pair=pair, timeframe="1h", limit=50)
+                    validation = validate_candle_data(candles, minimum=50)
+                    if validation["valid"]:
+                        usable_pairs.append(pair)
+                    else:
+                        unavailable_pairs.append({"pair": pair, "error": str(validation["message"])})
+                except ApexCandleUnavailableError as exc:
+                    unavailable_pairs.append({"pair": pair, "error": exc.message, "hint": exc.hint})
+                except MarketDataValidationError as exc:
+                    unavailable_pairs.append({"pair": pair, "error": str(exc)})
+            if not usable_pairs:
+                return {
+                    "valid": False,
+                    "message": "Apex platform market data endpoints are reachable, but no supported pair has usable candles.",
+                    "candle_count": 0,
+                    "supported_pair_count": len(pairs),
+                    "usable_pairs": [],
+                    "unavailable_pairs": unavailable_pairs,
+                }
             return {
                 "valid": True,
                 "message": APEX_HTTP_MESSAGE,
-                "candle_count": 0,
+                "candle_count": 50,
                 "supported_pair_count": len(pairs),
+                "usable_pairs": usable_pairs,
+                "unavailable_pairs": unavailable_pairs,
             }
         except MarketDataValidationError as exc:
-            return {"valid": False, "message": str(exc), "candle_count": 0, "supported_pair_count": 0}
+            return {"valid": False, "message": str(exc), "candle_count": 0, "supported_pair_count": 0, "usable_pairs": [], "unavailable_pairs": []}
     try:
         candles = provider.get_candles(pair=SUPPORTED_PAIRS[0], timeframe="1h", limit=50)
         return validate_candle_data(candles, minimum=50)

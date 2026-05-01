@@ -55,6 +55,7 @@ def _scanner_item(signal: dict[str, Any]) -> dict[str, Any]:
         "price": signal["price"],
         "risk_level": _risk_level(signal),
         "status": signal["status"],
+        "data_available": bool(signal.get("data_available", True)),
     }
 
 
@@ -63,7 +64,7 @@ def _matches_filters(
     direction: str | None,
     min_confidence: int | None,
 ) -> bool:
-    if signal["status"] == "NO_TRADE":
+    if signal["status"] in {"NO_TRADE", "DATA_UNAVAILABLE"}:
         return False
     if direction is not None and signal["direction"] != direction:
         return False

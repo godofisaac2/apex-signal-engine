@@ -85,6 +85,7 @@ def test_scanner_endpoint_returns_ranked_opportunities() -> None:
         "price",
         "risk_level",
         "status",
+        "data_available",
     }
 
 

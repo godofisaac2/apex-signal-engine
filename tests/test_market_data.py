@@ -6,7 +6,7 @@ import app.services.data_providers.live_http_provider as live_http_provider
 import app.services.data_providers.apex_http_provider as apex_http_provider
 from app.core.config import settings
 from app.main import app
-from app.services.data_providers import LIVE_PROVIDER_NOT_CONFIGURED, ApexHttpMarketDataProvider, LiveHttpMarketDataProvider
+from app.services.data_providers import LIVE_PROVIDER_NOT_CONFIGURED, ApexCandleUnavailableError, ApexHttpMarketDataProvider, LiveHttpMarketDataProvider
 from app.services.market_data_service import SUPPORTED_PAIRS, SUPPORTED_TIMEFRAMES, get_candles, get_market_data_status
 
 
@@ -283,6 +283,37 @@ def test_apex_provider_normalizes_candle_response(monkeypatch) -> None:
     assert isinstance(candles[0]["close"], float)
 
 
+def test_apex_provider_detects_unavailable_candle_response(monkeypatch) -> None:
+    def fake_get(url, params=None, timeout=None):
+        if url.endswith("/pairs"):
+            return FakeApexResponse(_apex_pairs())
+        return FakeApexResponse(
+            {
+                "pair": "EURUSD",
+                "apex_symbol": "EUR_USD",
+                "timeframe": "1h",
+                "available": False,
+                "count": 0,
+                "candles": [],
+                "error": "MetaApi credentials are not configured. Candle data is unavailable.",
+                "hint": "Check MetaApi credentials, broker symbol mapping and timeframe support.",
+            }
+        )
+
+    monkeypatch.setattr(apex_http_provider.requests, "get", fake_get)
+    provider = ApexHttpMarketDataProvider(base_url="http://apex.test", timeout_seconds=5)
+
+    try:
+        provider.get_candles("EURUSD", "1h", 50)
+    except ApexCandleUnavailableError as exc:
+        assert exc.pair == "EURUSD"
+        assert exc.timeframe == "1h"
+        assert "Candle data is unavailable" in exc.message
+        assert "broker symbol mapping" in (exc.hint or "")
+    else:
+        raise AssertionError("Expected ApexCandleUnavailableError")
+
+
 def test_apex_provider_latest_price_response(monkeypatch) -> None:
     def fake_get(url, params=None, timeout=None):
         if url.endswith("/pairs"):
@@ -313,6 +344,8 @@ def test_apex_provider_latest_price_response(monkeypatch) -> None:
 
 def test_market_data_status_reflects_apex_http_mode(monkeypatch) -> None:
     def fake_get(url, params=None, timeout=None):
+        if "/candles/" in url:
+            return FakeApexResponse({"candles": _live_candles(50), "available": True})
         return FakeApexResponse(_apex_pairs())
 
     monkeypatch.setattr(settings, "market_data_mode", "apex_http")
@@ -327,6 +360,33 @@ def test_market_data_status_reflects_apex_http_mode(monkeypatch) -> None:
     assert status["live_ready"] is True
     assert status["supported_pairs"] == ["EURUSD", "XAUUSD"]
     assert status["message"] == "Using Apex platform market data endpoints."
+    assert status["validation"]["usable_pairs"] == ["EURUSD", "XAUUSD"]
+
+
+def test_market_data_status_marks_apex_http_not_ready_when_no_candles(monkeypatch) -> None:
+    def fake_get(url, params=None, timeout=None):
+        if "/candles/" in url:
+            return FakeApexResponse(
+                {
+                    "available": False,
+                    "count": 0,
+                    "candles": [],
+                    "error": "MetaApi credentials are not configured. Candle data is unavailable.",
+                }
+            )
+        return FakeApexResponse(_apex_pairs())
+
+    monkeypatch.setattr(settings, "market_data_mode", "apex_http")
+    monkeypatch.setattr(settings, "apex_data_base_url", "http://apex.test")
+    monkeypatch.setattr(apex_http_provider.requests, "get", fake_get)
+
+    status = get_market_data_status()
+
+    assert status["mode"] == "apex_http"
+    assert status["live_ready"] is False
+    assert status["supported_pairs"] == ["EURUSD", "XAUUSD"]
+    assert status["validation"]["usable_pairs"] == []
+    assert [item["pair"] for item in status["validation"]["unavailable_pairs"]] == ["EURUSD", "XAUUSD"]
 
 
 def test_pairs_endpoint_respects_apex_supported_pairs(monkeypatch) -> None:
@@ -341,6 +401,80 @@ def test_pairs_endpoint_respects_apex_supported_pairs(monkeypatch) -> None:
 
     assert response.status_code == 200
     assert response.json()["pairs"] == ["EURUSD", "XAUUSD"]
+
+
+def test_signals_returns_data_unavailable_items_for_apex_missing_candles(monkeypatch) -> None:
+    def fake_get(url, params=None, timeout=None):
+        if url.endswith("/pairs"):
+            return FakeApexResponse(
+                {
+                    "pairs": [
+                        {"apex_symbol": "EUR_USD", "engine_symbol": "EURUSD", "display": "EUR/USD", "category": "FX"}
+                    ]
+                }
+            )
+        if "/candles/" in url:
+            return FakeApexResponse(
+                {
+                    "available": False,
+                    "count": 0,
+                    "candles": [],
+                    "error": "MetaApi credentials are not configured. Candle data is unavailable.",
+                    "hint": "Check MetaApi credentials, broker symbol mapping and timeframe support.",
+                }
+            )
+        return FakeApexResponse({})
+
+    monkeypatch.setattr(settings, "market_data_mode", "apex_http")
+    monkeypatch.setattr(settings, "apex_data_base_url", "http://apex.test")
+    monkeypatch.setattr(apex_http_provider.requests, "get", fake_get)
+
+    response = client.get("/api/v1/signals")
+    payload = response.json()
+
+    assert response.status_code == 200
+    assert payload["count"] == len(SUPPORTED_TIMEFRAMES)
+    signal = payload["signals"][0]
+    assert signal["pair"] == "EURUSD"
+    assert signal["status"] == "DATA_UNAVAILABLE"
+    assert signal["direction"] == "NEUTRAL"
+    assert signal["signal_strength"] == "NO_DATA"
+    assert signal["confidence"] == 0
+    assert signal["data_available"] is False
+    assert "Candle data unavailable from Apex provider" in signal["reason"][0]
+
+
+def test_scanner_skips_apex_data_unavailable_items(monkeypatch) -> None:
+    def fake_get(url, params=None, timeout=None):
+        if url.endswith("/pairs"):
+            return FakeApexResponse(
+                {
+                    "pairs": [
+                        {"apex_symbol": "EUR_USD", "engine_symbol": "EURUSD", "display": "EUR/USD", "category": "FX"}
+                    ]
+                }
+            )
+        if "/candles/" in url:
+            return FakeApexResponse(
+                {
+                    "available": False,
+                    "count": 0,
+                    "candles": [],
+                    "error": "Provider history is unavailable.",
+                }
+            )
+        return FakeApexResponse({})
+
+    monkeypatch.setattr(settings, "market_data_mode", "apex_http")
+    monkeypatch.setattr(settings, "apex_data_base_url", "http://apex.test")
+    monkeypatch.setattr(apex_http_provider.requests, "get", fake_get)
+
+    response = client.get("/api/v1/scanner?timeframe=1h")
+    payload = response.json()
+
+    assert response.status_code == 200
+    assert payload["count"] == 0
+    assert payload["opportunities"] == []
 
 
 def test_apex_http_status_is_controlled_when_apex_is_down(monkeypatch) -> None:

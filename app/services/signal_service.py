@@ -5,6 +5,7 @@ from typing import Any
 import pandas as pd
 
 from app.core.config import settings
+from app.services.data_providers import ApexCandleUnavailableError
 from app.services.indicator_service import calculate_indicators
 from app.services.market_data_service import MIN_CANDLES_PER_SERIES, SUPPORTED_TIMEFRAMES, get_candles, get_supported_pairs
 from app.services.price_reconciliation_service import reconcile_latest_price
@@ -25,6 +26,7 @@ DIRECTION_NEUTRAL = "NEUTRAL"
 STATUS_ACTIVE = "ACTIVE"
 STATUS_WATCHLIST = "WATCHLIST"
 STATUS_NO_TRADE = "NO_TRADE"
+STATUS_DATA_UNAVAILABLE = "DATA_UNAVAILABLE"
 
 ATR_STOP_MULTIPLIER = 1.5
 ATR_TAKE_PROFIT_1_MULTIPLIER = 1.5
@@ -51,7 +53,10 @@ def get_signal_by_id(signal_id: str) -> dict[str, Any]:
 
 
 def get_signal(pair: str, timeframe: str) -> dict[str, Any]:
-    candles = get_candles(pair=pair, timeframe=timeframe, limit=MIN_CANDLES_PER_SERIES)
+    try:
+        candles = get_candles(pair=pair, timeframe=timeframe, limit=MIN_CANDLES_PER_SERIES)
+    except ApexCandleUnavailableError as exc:
+        return build_data_unavailable_signal(pair=pair, timeframe=timeframe, error=exc.message)
     indicators = calculate_indicators(pd.DataFrame(candles), include_dataframe=True)
     technical_summary = classify_technical_summary(indicators)
     indicators.pop("dataframe", None)
@@ -62,6 +67,43 @@ def get_signal(pair: str, timeframe: str) -> dict[str, Any]:
         indicators=indicators,
         technical_summary=technical_summary,
     )
+
+
+def build_data_unavailable_signal(pair: str, timeframe: str, error: str) -> dict[str, Any]:
+    normalized_pair = pair.replace("/", "").replace("_", "").upper()
+    reason = f"Candle data unavailable from Apex provider: {error}"
+    return {
+        "signal_id": f"{normalized_pair}-{timeframe}-DATA_UNAVAILABLE",
+        "pair": normalized_pair,
+        "timeframe": timeframe,
+        "price": None,
+        "direction": DIRECTION_NEUTRAL,
+        "signal_strength": "NO_DATA",
+        "confidence": 0,
+        "entry": None,
+        "stop_loss": None,
+        "take_profit_1": None,
+        "take_profit_2": None,
+        "risk_reward": None,
+        "reason": [reason],
+        "reasons": [reason],
+        "invalidation": "No trade: candle data is unavailable.",
+        "status": STATUS_DATA_UNAVAILABLE,
+        "outcome_status": "NO_TRADE",
+        "scoring_breakdown": {
+            "trend_score": 0,
+            "moving_average_score": 0,
+            "indicator_score": 0,
+            "momentum_score": 0,
+            "volatility_quality_score": 0,
+            "risk_reward_score": 0,
+            "combined_score": 0,
+        },
+        "quality_grade": "D",
+        "publish_eligible": False,
+        "warnings": [reason],
+        "data_available": False,
+    }
 
 
 def build_signal(
@@ -106,6 +148,7 @@ def build_signal(
         "quality_grade": _quality_grade(confidence, status),
         "publish_eligible": _publish_eligible(status, overall_summary, confidence, trade_levels),
         "warnings": _build_warnings(status, overall_summary, confidence, indicators, trade_levels),
+        "data_available": True,
     }
     if settings.enable_price_reconciliation:
         signal.update(_build_reconciliation_metadata(pair=pair, timeframe=timeframe))
