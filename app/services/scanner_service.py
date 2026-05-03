@@ -79,6 +79,8 @@ def _scanner_item(signal: dict[str, Any]) -> dict[str, Any]:
         "normalized_spread": signal.get("normalized_spread"),
         "price_reconciliation_status": signal.get("price_reconciliation_status"),
         "tradable": bool(signal.get("tradable", False)),
+        "price_source": signal.get("price_source"),
+        "broker_tick": bool(signal.get("broker_tick", False)),
         "quality_grade": signal.get("quality_grade", "D"),
         "data_available": bool(signal.get("data_available", True)),
     }

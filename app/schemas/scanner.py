@@ -28,6 +28,8 @@ class ScannerItem(BaseModel):
     normalized_spread: Optional[float] = None
     price_reconciliation_status: Optional[str] = None
     tradable: bool = False
+    price_source: Optional[str] = None
+    broker_tick: bool = False
     quality_grade: str
     data_available: bool = True
 

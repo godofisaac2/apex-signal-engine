@@ -142,7 +142,26 @@ class ApexHttpMarketDataProvider:
 
         self.latest_metadata[normalized_pair] = {
             key: payload.get(key)
-            for key in ("bid", "ask", "spread", "spread_pips", "broker_tick", "tradable", "source", "digits", "point")
+            for key in (
+                "bid",
+                "ask",
+                "mid",
+                "indicative_mid",
+                "spread",
+                "spread_pips",
+                "spread_points",
+                "spread_unit",
+                "broker_tick",
+                "tradable",
+                "source",
+                "timestamp",
+                "digits",
+                "point",
+                "latest_price_available",
+                "error",
+                "hint",
+                "note",
+            )
         }
         mid = payload.get("mid")
         if mid is None:

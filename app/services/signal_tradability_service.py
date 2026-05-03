@@ -39,18 +39,25 @@ def assess_signal_tradability(pair: str, timeframe: str, entry: float | None) ->
     live_ask = _float_or_none(metadata.get("ask"))
     spread = _float_or_none(metadata.get("spread"))
     spread_pips = _float_or_none(metadata.get("spread_pips"))
+    metadata_spread_points = _float_or_none(metadata.get("spread_points"))
     broker_tick = metadata.get("broker_tick")
     source_tradable = metadata.get("tradable")
-    spread_unit = spread_unit_for_pair(normalized_pair)
+    spread_unit = str(metadata.get("spread_unit") or spread_unit_for_pair(normalized_pair))
+    source = metadata.get("source")
+    is_apex = isinstance(provider, ApexHttpMarketDataProvider) or mode == "apex_http"
     spread_points = None
     xau_spread_points = None
     normalized_spread = None
 
     if live_bid is None or live_ask is None:
-        if isinstance(provider, ApexHttpMarketDataProvider) or mode == "apex_http":
+        if is_apex:
             spread_status = SPREAD_UNKNOWN
             tradable = False
-            warning = "Broker bid/ask is unavailable from Apex live pricing."
+            warning = (
+                "Indicative Apex price only; broker-tradable bid/ask is unavailable for execution."
+                if live_mid is not None
+                else "Broker bid/ask is unavailable from Apex live pricing."
+            )
         else:
             live_bid = live_ask = float(live_mid)
             spread = 0.0
@@ -65,7 +72,9 @@ def assess_signal_tradability(pair: str, timeframe: str, entry: float | None) ->
         if spread is None:
             spread = abs(live_ask - live_bid)
         if spread_unit == "points":
-            spread_points = calculate_spread_points(normalized_pair, live_bid, live_ask)
+            spread_points = metadata_spread_points
+            if spread_points is None:
+                spread_points = calculate_spread_points(normalized_pair, live_bid, live_ask)
             xau_spread_points = spread_points if "XAU" in normalized_pair else None
             normalized_spread = spread_points
             spread_pips = None
@@ -75,12 +84,18 @@ def assess_signal_tradability(pair: str, timeframe: str, entry: float | None) ->
         else:
             normalized_spread = spread_pips
         spread_status = classify_spread(normalized_spread, threshold)
-        tradable = bool(source_tradable) and broker_tick is not False
+        tradable = bool(source_tradable) and (bool(broker_tick) if is_apex else broker_tick is not False)
         warning = None
         if not tradable:
             warning = "Apex live price is not marked tradable by the broker data path."
 
     reconciliation = reconcile_entry_to_live_mid(normalized_pair, entry, live_mid)
+    if is_apex and (live_bid is None or live_ask is None) and live_mid is not None and reconciliation["status"] == RECONCILIATION_PASS:
+        reconciliation = {
+            **reconciliation,
+            "status": RECONCILIATION_REVIEW,
+            "warning": "Indicative Apex price only; reconciliation is review-only without broker bid/ask.",
+        }
     if reconciliation["status"] != RECONCILIATION_PASS:
         warning = reconciliation["warning"] if warning is None else f"{warning} {reconciliation['warning']}"
 
@@ -99,6 +114,8 @@ def assess_signal_tradability(pair: str, timeframe: str, entry: float | None) ->
         "price_deviation_pips": reconciliation["deviation_pips"],
         "price_reconciliation_warning": warning,
         "tradable": tradable,
+        "price_source": source,
+        "broker_tick": bool(broker_tick),
     }
 
 
@@ -168,6 +185,8 @@ def _unknown_result(pair: str, warning: str, tradable: bool) -> dict[str, Any]:
         "price_deviation_pips": None,
         "price_reconciliation_warning": warning,
         "tradable": tradable,
+        "price_source": None,
+        "broker_tick": False,
     }
 
 

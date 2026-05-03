@@ -330,9 +330,11 @@ def test_apex_provider_latest_price_response(monkeypatch) -> None:
                 "mid": 1.1001,
                 "spread": 0.0002,
                 "spread_pips": 2.0,
+                "spread_unit": "pips",
                 "broker_tick": True,
                 "tradable": True,
                 "source": "BROKER",
+                "timestamp": "2026-01-01T00:00:00+00:00",
             }
         )
 
@@ -342,6 +344,8 @@ def test_apex_provider_latest_price_response(monkeypatch) -> None:
     assert provider.get_latest_price("EUR/USD") == 1.1001
     assert provider.latest_metadata["EURUSD"]["bid"] == 1.1
     assert provider.latest_metadata["EURUSD"]["broker_tick"] is True
+    assert provider.latest_metadata["EURUSD"]["spread_unit"] == "pips"
+    assert provider.latest_metadata["EURUSD"]["source"] == "BROKER"
 
 
 def test_market_data_status_reflects_apex_http_mode(monkeypatch) -> None:

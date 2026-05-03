@@ -43,6 +43,8 @@ def _signal(
         "normalized_spread": 1.0,
         "price_reconciliation_status": "PASS",
         "tradable": True,
+        "price_source": "BROKER",
+        "broker_tick": True,
         "quality_grade": quality_grade or ("A" if confidence >= 80 else "C"),
     }
 
@@ -110,14 +112,16 @@ def test_scanner_endpoint_returns_ranked_opportunities() -> None:
         "conflict_count",
         "severe_conflict",
         "late_entry_warning",
-            "spread_status",
-            "spread_pips",
-            "spread_points",
-            "xau_spread_points",
-            "spread_unit",
-            "normalized_spread",
-            "price_reconciliation_status",
+        "spread_status",
+        "spread_pips",
+        "spread_points",
+        "xau_spread_points",
+        "spread_unit",
+        "normalized_spread",
+        "price_reconciliation_status",
         "tradable",
+        "price_source",
+        "broker_tick",
         "quality_grade",
         "data_available",
     }
@@ -130,6 +134,7 @@ def test_scanner_endpoint_returns_ranked_opportunities() -> None:
     assert item["spread_status"] in {"NORMAL", "ELEVATED", "TOO_WIDE", "UNKNOWN"}
     assert "price_reconciliation_status" in item
     assert isinstance(item["tradable"], bool)
+    assert isinstance(item["broker_tick"], bool)
 
 
 def test_scanner_endpoint_applies_filters() -> None:

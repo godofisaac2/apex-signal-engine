@@ -35,6 +35,8 @@ def _tradability(**overrides) -> dict:
         "price_deviation_pips": 0.0,
         "price_reconciliation_warning": None,
         "tradable": True,
+        "price_source": "BROKER",
+        "broker_tick": True,
     }
     payload.update(overrides)
     return payload
@@ -108,6 +110,8 @@ def test_buy_signal_structure_and_risk_reward_calculation() -> None:
         "price_deviation_pips",
         "price_reconciliation_warning",
         "tradable",
+        "price_source",
+        "broker_tick",
         "qa_status",
         "conflict_count",
         "severe_conflict",
@@ -424,6 +428,8 @@ def test_xauusd_spread_uses_points_and_matching_threshold(monkeypatch) -> None:
                 "bid": 2300.0,
                 "ask": 2304.0,
                 "spread": 4.0,
+                "spread_points": 40.0,
+                "spread_unit": "points",
                 "broker_tick": True,
                 "tradable": True,
                 "source": "BROKER",
@@ -433,6 +439,117 @@ def test_xauusd_spread_uses_points_and_matching_threshold(monkeypatch) -> None:
         def get_latest_price(self, pair, timeframe="1h"):
             return 2302.0
 
+    monkeypatch.setattr(settings, "max_spread_thresholds", {**settings.max_spread_thresholds, "XAUUSD": 50.0})
+    monkeypatch.setattr(tradability_service, "get_market_data_provider", lambda: FakeProvider())
+
+    result = tradability_service.assess_signal_tradability("XAUUSD", "1h", 2302.0)
+
+    assert result["spread_unit"] == "points"
+    assert result["spread_points"] == 40.0
+    assert result["xau_spread_points"] == 40.0
+    assert result["spread_pips"] is None
+    assert result["normalized_spread"] == 40.0
+    assert result["spread_status"] == "NORMAL"
+    assert result["tradable"] is True
+
+
+def test_apex_indicative_only_price_returns_review_without_tradable_bid_ask(monkeypatch) -> None:
+    from app.core.config import settings
+    import app.services.signal_tradability_service as tradability_service
+
+    class FakeProvider:
+        latest_metadata = {
+            "EURUSD": {
+                "bid": None,
+                "ask": None,
+                "mid": 1.1000,
+                "indicative_mid": 1.1000,
+                "broker_tick": False,
+                "tradable": False,
+                "source": "BROKER_OFFLINE",
+                "note": "Indicative/fallback pricing only.",
+            }
+        }
+
+        def get_latest_price(self, pair, timeframe="1h"):
+            return 1.1000
+
+    monkeypatch.setattr(settings, "market_data_mode", "apex_http")
+    monkeypatch.setattr(tradability_service, "get_market_data_provider", lambda: FakeProvider())
+
+    result = tradability_service.assess_signal_tradability("EURUSD", "1h", 1.1000)
+
+    assert result["live_mid"] == 1.1000
+    assert result["live_bid"] is None
+    assert result["live_ask"] is None
+    assert result["tradable"] is False
+    assert result["broker_tick"] is False
+    assert result["spread_status"] == "UNKNOWN"
+    assert result["price_reconciliation_status"] == "REVIEW"
+    assert "Indicative Apex price only" in result["price_reconciliation_warning"]
+
+
+def test_apex_broker_bid_ask_price_passes_when_spread_is_normal(monkeypatch) -> None:
+    from app.core.config import settings
+    import app.services.signal_tradability_service as tradability_service
+
+    class FakeProvider:
+        latest_metadata = {
+            "EURUSD": {
+                "bid": 1.0999,
+                "ask": 1.1001,
+                "mid": 1.1000,
+                "spread": 0.0002,
+                "spread_pips": 2.0,
+                "spread_unit": "pips",
+                "broker_tick": True,
+                "tradable": True,
+                "source": "BROKER",
+            }
+        }
+
+        def get_latest_price(self, pair, timeframe="1h"):
+            return 1.1000
+
+    monkeypatch.setattr(settings, "market_data_mode", "apex_http")
+    monkeypatch.setattr(settings, "max_spread_thresholds", {**settings.max_spread_thresholds, "EURUSD": 3.0})
+    monkeypatch.setattr(tradability_service, "get_market_data_provider", lambda: FakeProvider())
+
+    result = tradability_service.assess_signal_tradability("EURUSD", "1h", 1.1000)
+
+    assert result["live_bid"] == 1.0999
+    assert result["live_ask"] == 1.1001
+    assert result["spread_pips"] == 2.0
+    assert result["spread_unit"] == "pips"
+    assert result["spread_status"] == "NORMAL"
+    assert result["price_reconciliation_status"] == "PASS"
+    assert result["tradable"] is True
+    assert result["broker_tick"] is True
+
+
+def test_apex_xauusd_uses_normalized_spread_points(monkeypatch) -> None:
+    from app.core.config import settings
+    import app.services.signal_tradability_service as tradability_service
+
+    class FakeProvider:
+        latest_metadata = {
+            "XAUUSD": {
+                "bid": 2300.0,
+                "ask": 2304.0,
+                "mid": 2302.0,
+                "spread": 4.0,
+                "spread_points": 40.0,
+                "spread_unit": "points",
+                "broker_tick": True,
+                "tradable": True,
+                "source": "BROKER",
+            }
+        }
+
+        def get_latest_price(self, pair, timeframe="1h"):
+            return 2302.0
+
+    monkeypatch.setattr(settings, "market_data_mode", "apex_http")
     monkeypatch.setattr(settings, "max_spread_thresholds", {**settings.max_spread_thresholds, "XAUUSD": 50.0})
     monkeypatch.setattr(tradability_service, "get_market_data_provider", lambda: FakeProvider())
 

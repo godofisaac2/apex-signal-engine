@@ -152,6 +152,8 @@ def build_data_unavailable_signal(pair: str, timeframe: str, error: str) -> dict
         "price_deviation_pips": None,
         "price_reconciliation_warning": reason,
         "tradable": False,
+        "price_source": None,
+        "broker_tick": False,
         "data_available": False,
     }
 

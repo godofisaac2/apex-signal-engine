@@ -48,6 +48,8 @@ class SignalResponse(BaseModel):
     price_deviation_pips: Optional[float] = None
     price_reconciliation_warning: Optional[str] = None
     tradable: bool = False
+    price_source: Optional[str] = None
+    broker_tick: bool = False
 
 
 class SignalsResponse(BaseModel):
