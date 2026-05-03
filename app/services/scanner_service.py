@@ -81,6 +81,9 @@ def _scanner_item(signal: dict[str, Any]) -> dict[str, Any]:
         "tradable": bool(signal.get("tradable", False)),
         "price_source": signal.get("price_source"),
         "broker_tick": bool(signal.get("broker_tick", False)),
+        "quote_fresh": signal.get("quote_fresh"),
+        "market_open": signal.get("market_open"),
+        "quote_status": signal.get("quote_status"),
         "quality_grade": signal.get("quality_grade", "D"),
         "data_available": bool(signal.get("data_available", True)),
     }

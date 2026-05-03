@@ -489,6 +489,40 @@ def test_apex_indicative_only_price_returns_review_without_tradable_bid_ask(monk
     assert "Indicative Apex price only" in result["price_reconciliation_warning"]
 
 
+def test_apex_indicative_only_price_blocks_signal_publishing(monkeypatch) -> None:
+    monkeypatch.setattr(
+        signal_service,
+        "assess_signal_tradability",
+        lambda pair, timeframe, entry: _tradability(
+            live_bid=None,
+            live_ask=None,
+            live_mid=1.1000,
+            spread_pips=None,
+            spread_status="UNKNOWN",
+            price_reconciliation_status="REVIEW",
+            price_deviation_pips=0.0,
+            price_reconciliation_warning=(
+                "Indicative Apex price only; reconciliation is review-only without broker bid/ask."
+            ),
+            tradable=False,
+            broker_tick=False,
+            price_source="BROKER_OFFLINE",
+        ),
+    )
+
+    signal = build_signal(
+        pair="EURUSD",
+        timeframe="1h",
+        indicators=_indicators(price=1.1000, atr=0.001),
+        technical_summary=_technical_summary(SUMMARY_STRONG_BUY),
+    )
+
+    assert signal["tradable"] is False
+    assert signal["price_reconciliation_status"] == "REVIEW"
+    assert signal["publish_eligible"] is False
+    assert any("Indicative Apex price only" in blocker for blocker in signal["publish_blockers"])
+
+
 def test_apex_broker_bid_ask_price_passes_when_spread_is_normal(monkeypatch) -> None:
     from app.core.config import settings
     import app.services.signal_tradability_service as tradability_service
@@ -525,6 +559,83 @@ def test_apex_broker_bid_ask_price_passes_when_spread_is_normal(monkeypatch) -> 
     assert result["price_reconciliation_status"] == "PASS"
     assert result["tradable"] is True
     assert result["broker_tick"] is True
+
+
+def test_apex_stale_broker_quote_preserves_bid_ask_and_reviews(monkeypatch) -> None:
+    from app.core.config import settings
+    import app.services.signal_tradability_service as tradability_service
+
+    class FakeProvider:
+        latest_metadata = {
+            "EURUSD": {
+                "bid": 1.0999,
+                "ask": 1.1001,
+                "mid": 1.1000,
+                "spread": 0.0002,
+                "spread_pips": 2.0,
+                "spread_unit": "pips",
+                "broker_tick": True,
+                "tradable": False,
+                "source": "BROKER_STALE",
+                "price_source": "BROKER_STALE",
+                "status": "BROKER_STALE",
+                "reason": "Market is closed.",
+                "quote_fresh": False,
+                "market_open": False,
+            }
+        }
+
+        def get_latest_price(self, pair, timeframe="1h"):
+            return 1.1000
+
+    monkeypatch.setattr(settings, "market_data_mode", "apex_http")
+    monkeypatch.setattr(tradability_service, "get_market_data_provider", lambda: FakeProvider())
+
+    result = tradability_service.assess_signal_tradability("EURUSD", "1h", 1.1000)
+
+    assert result["live_bid"] == 1.0999
+    assert result["live_ask"] == 1.1001
+    assert result["broker_tick"] is True
+    assert result["tradable"] is False
+    assert result["price_source"] == "BROKER_STALE"
+    assert result["quote_fresh"] is False
+    assert result["market_open"] is False
+    assert result["price_reconciliation_status"] == "REVIEW"
+
+
+def test_stale_broker_quote_publish_blockers_are_not_bid_ask_unavailable(monkeypatch) -> None:
+    monkeypatch.setattr(
+        signal_service,
+        "assess_signal_tradability",
+        lambda pair, timeframe, entry: _tradability(
+            live_bid=1.0999,
+            live_ask=1.1001,
+            live_mid=1.1000,
+            spread_pips=2.0,
+            spread_status="NORMAL",
+            price_reconciliation_status="REVIEW",
+            price_reconciliation_warning="Market is closed.",
+            tradable=False,
+            broker_tick=True,
+            price_source="BROKER_STALE",
+            quote_fresh=False,
+            market_open=False,
+        ),
+    )
+
+    signal = build_signal(
+        pair="EURUSD",
+        timeframe="1h",
+        indicators=_indicators(price=1.1000, atr=0.001),
+        technical_summary=_technical_summary(SUMMARY_STRONG_BUY),
+    )
+
+    assert signal["live_bid"] == 1.0999
+    assert signal["live_ask"] == 1.1001
+    assert signal["publish_eligible"] is False
+    assert "Market is closed." in signal["publish_blockers"]
+    assert "Broker quote is stale." in signal["publish_blockers"]
+    assert "Broker-tradable bid/ask unavailable." not in signal["publish_blockers"]
 
 
 def test_apex_xauusd_uses_normalized_spread_points(monkeypatch) -> None:
@@ -673,8 +784,7 @@ def test_missing_broker_tick_blocks_publishing(monkeypatch) -> None:
     )
 
     assert signal["publish_eligible"] is False
-    assert "Live broker price is not tradable." in signal["publish_blockers"]
-    assert "Live bid/ask is unavailable." in signal["publish_blockers"]
+    assert "Broker-tradable bid/ask unavailable." in signal["publish_blockers"]
 
 
 def test_signal_lookup_endpoint_returns_signal_by_id() -> None:

@@ -44,6 +44,15 @@ def assess_signal_tradability(pair: str, timeframe: str, entry: float | None) ->
     source_tradable = metadata.get("tradable")
     spread_unit = str(metadata.get("spread_unit") or spread_unit_for_pair(normalized_pair))
     source = metadata.get("source")
+    price_source = metadata.get("price_source") or source
+    quote_time = metadata.get("quote_time") or metadata.get("timestamp")
+    broker_time = metadata.get("broker_time")
+    quote_age_seconds = _float_or_none(metadata.get("quote_age_seconds"))
+    quote_fresh = bool(metadata.get("quote_fresh")) if metadata.get("quote_fresh") is not None else None
+    market_open = bool(metadata.get("market_open")) if metadata.get("market_open") is not None else None
+    quote_status = metadata.get("status")
+    quote_reason = metadata.get("reason")
+    error_type = metadata.get("error_type")
     is_apex = isinstance(provider, ApexHttpMarketDataProvider) or mode == "apex_http"
     spread_points = None
     xau_spread_points = None
@@ -87,9 +96,18 @@ def assess_signal_tradability(pair: str, timeframe: str, entry: float | None) ->
         tradable = bool(source_tradable) and (bool(broker_tick) if is_apex else broker_tick is not False)
         warning = None
         if not tradable:
-            warning = "Apex live price is not marked tradable by the broker data path."
+            if price_source == "BROKER_STALE" or quote_status == "BROKER_STALE":
+                warning = quote_reason or "Broker quote is stale or market is closed."
+            else:
+                warning = "Apex live price is not marked tradable by the broker data path."
 
     reconciliation = reconcile_entry_to_live_mid(normalized_pair, entry, live_mid)
+    if is_apex and live_bid is not None and live_ask is not None and not tradable and reconciliation["status"] == RECONCILIATION_PASS:
+        reconciliation = {
+            **reconciliation,
+            "status": RECONCILIATION_REVIEW,
+            "warning": quote_reason or "Broker quote is stale or market is closed.",
+        }
     if is_apex and (live_bid is None or live_ask is None) and live_mid is not None and reconciliation["status"] == RECONCILIATION_PASS:
         reconciliation = {
             **reconciliation,
@@ -114,8 +132,16 @@ def assess_signal_tradability(pair: str, timeframe: str, entry: float | None) ->
         "price_deviation_pips": reconciliation["deviation_pips"],
         "price_reconciliation_warning": warning,
         "tradable": tradable,
-        "price_source": source,
+        "price_source": price_source,
         "broker_tick": bool(broker_tick),
+        "quote_time": quote_time,
+        "broker_time": broker_time,
+        "quote_age_seconds": quote_age_seconds,
+        "quote_fresh": quote_fresh,
+        "market_open": market_open,
+        "quote_status": quote_status,
+        "quote_reason": quote_reason,
+        "quote_error_type": error_type,
     }
 
 
@@ -187,6 +213,14 @@ def _unknown_result(pair: str, warning: str, tradable: bool) -> dict[str, Any]:
         "tradable": tradable,
         "price_source": None,
         "broker_tick": False,
+        "quote_time": None,
+        "broker_time": None,
+        "quote_age_seconds": None,
+        "quote_fresh": None,
+        "market_open": None,
+        "quote_status": None,
+        "quote_reason": None,
+        "quote_error_type": None,
     }
 
 

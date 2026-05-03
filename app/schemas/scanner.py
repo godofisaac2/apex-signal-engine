@@ -30,6 +30,9 @@ class ScannerItem(BaseModel):
     tradable: bool = False
     price_source: Optional[str] = None
     broker_tick: bool = False
+    quote_fresh: Optional[bool] = None
+    market_open: Optional[bool] = None
+    quote_status: Optional[str] = None
     quality_grade: str
     data_available: bool = True
 

@@ -122,6 +122,9 @@ def test_scanner_endpoint_returns_ranked_opportunities() -> None:
         "tradable",
         "price_source",
         "broker_tick",
+        "quote_fresh",
+        "market_open",
+        "quote_status",
         "quality_grade",
         "data_available",
     }

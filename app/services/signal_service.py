@@ -154,6 +154,14 @@ def build_data_unavailable_signal(pair: str, timeframe: str, error: str) -> dict
         "tradable": False,
         "price_source": None,
         "broker_tick": False,
+        "quote_time": None,
+        "broker_time": None,
+        "quote_age_seconds": None,
+        "quote_fresh": None,
+        "market_open": None,
+        "quote_status": None,
+        "quote_reason": None,
+        "quote_error_type": None,
         "data_available": False,
     }
 

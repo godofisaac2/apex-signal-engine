@@ -50,6 +50,14 @@ class SignalResponse(BaseModel):
     tradable: bool = False
     price_source: Optional[str] = None
     broker_tick: bool = False
+    quote_time: Optional[str] = None
+    broker_time: Optional[str] = None
+    quote_age_seconds: Optional[float] = None
+    quote_fresh: Optional[bool] = None
+    market_open: Optional[bool] = None
+    quote_status: Optional[str] = None
+    quote_reason: Optional[str] = None
+    quote_error_type: Optional[str] = None
 
 
 class SignalsResponse(BaseModel):

@@ -4,6 +4,7 @@ import time
 from typing import Any, Optional
 
 import requests
+from app.utils.redaction import redact_text
 
 from app.services.data_providers.base import (
     MIN_CANDLES_PER_SERIES,
@@ -136,7 +137,7 @@ class ApexHttpMarketDataProvider:
         validate_timeframe(timeframe)
         self._validate_apex_supported_pair(normalized_pair)
 
-        payload = self._get_json(f"/api/market-data/latest/{normalized_pair}")
+        payload = self._get_json(f"/api/market-data/live-quote/{normalized_pair}")
         if not isinstance(payload, dict):
             raise MarketDataValidationError("Apex latest price response was not an object.")
 
@@ -158,6 +159,16 @@ class ApexHttpMarketDataProvider:
                 "digits",
                 "point",
                 "latest_price_available",
+                "broker_symbol",
+                "quote_time",
+                "broker_time",
+                "quote_age_seconds",
+                "quote_fresh",
+                "market_open",
+                "price_source",
+                "status",
+                "reason",
+                "error_type",
                 "error",
                 "hint",
                 "note",
@@ -185,7 +196,7 @@ class ApexHttpMarketDataProvider:
             response.raise_for_status()
             return response.json()
         except requests.RequestException as exc:
-            self.last_error = f"{APEX_HTTP_UNAVAILABLE} {exc}"
+            self.last_error = f"{APEX_HTTP_UNAVAILABLE} {redact_text(str(exc))}"
             raise MarketDataValidationError(self.last_error) from exc
         except ValueError as exc:
             self.last_error = "Apex market data response was not valid JSON."

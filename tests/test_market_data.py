@@ -320,7 +320,7 @@ def test_apex_provider_latest_price_response(monkeypatch) -> None:
     def fake_get(url, params=None, timeout=None):
         if url.endswith("/pairs"):
             return FakeApexResponse(_apex_pairs())
-        assert url == "http://apex.test/api/market-data/latest/EURUSD"
+        assert url == "http://apex.test/api/market-data/live-quote/EURUSD"
         return FakeApexResponse(
             {
                 "pair": "EURUSD",
@@ -346,6 +346,27 @@ def test_apex_provider_latest_price_response(monkeypatch) -> None:
     assert provider.latest_metadata["EURUSD"]["broker_tick"] is True
     assert provider.latest_metadata["EURUSD"]["spread_unit"] == "pips"
     assert provider.latest_metadata["EURUSD"]["source"] == "BROKER"
+
+
+def test_apex_provider_redacts_auth_tokens_from_errors(monkeypatch) -> None:
+    raw_jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.secretPayloadForTest.abc"
+
+    def fake_get(url, params=None, timeout=None):
+        raise apex_http_provider.requests.ConnectionError(f"auth-token: {raw_jwt}")
+
+    monkeypatch.setattr(apex_http_provider.requests, "get", fake_get)
+    provider = ApexHttpMarketDataProvider(base_url="http://apex.test", timeout_seconds=5)
+
+    try:
+        provider.get_supported_pairs()
+    except Exception as exc:
+        message = str(exc)
+    else:
+        raise AssertionError("Expected provider error")
+
+    assert raw_jwt not in message
+    assert "auth-token: <redacted>" in message
+    assert "<redacted>" in message
 
 
 def test_market_data_status_reflects_apex_http_mode(monkeypatch) -> None:

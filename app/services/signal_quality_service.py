@@ -248,10 +248,16 @@ def publish_blockers(
         blockers.append("Trade plan is incomplete.")
     if trade_levels.get("risk_reward") is None:
         blockers.append("Risk/reward is unavailable.")
-    if tradability.get("tradable") is False:
-        blockers.append("Live broker price is not tradable.")
-    if tradability.get("live_bid") is None or tradability.get("live_ask") is None:
-        blockers.append("Live bid/ask is unavailable.")
+    has_bid_ask = tradability.get("live_bid") is not None and tradability.get("live_ask") is not None
+    if tradability.get("market_open") is False:
+        blockers.append("Market is closed.")
+    if tradability.get("quote_fresh") is False and has_bid_ask:
+        blockers.append("Broker quote is stale.")
+    if tradability.get("tradable") is False and not has_bid_ask:
+        blockers.append("Broker-tradable bid/ask unavailable.")
+    reconciliation_warning = str(tradability.get("price_reconciliation_warning") or "")
+    if "Indicative Apex price only" in reconciliation_warning:
+        blockers.append("Indicative Apex price only; broker-tradable bid/ask is unavailable for publishing.")
     if tradability.get("spread_status") == "TOO_WIDE":
         blockers.append("Spread is too wide for safe publishing.")
     if tradability.get("price_reconciliation_status") == "FAIL":
