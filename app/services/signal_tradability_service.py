@@ -43,6 +43,7 @@ def assess_signal_tradability(pair: str, timeframe: str, entry: float | None) ->
     source_tradable = metadata.get("tradable")
     spread_unit = spread_unit_for_pair(normalized_pair)
     spread_points = None
+    xau_spread_points = None
     normalized_spread = None
 
     if live_bid is None or live_ask is None:
@@ -55,6 +56,7 @@ def assess_signal_tradability(pair: str, timeframe: str, entry: float | None) ->
             spread = 0.0
             spread_pips = 0.0 if spread_unit == "pips" else None
             spread_points = 0.0 if spread_unit == "points" else None
+            xau_spread_points = spread_points if spread_unit == "points" and "XAU" in normalized_pair else None
             normalized_spread = 0.0
             spread_status = SPREAD_NORMAL
             tradable = True
@@ -64,6 +66,7 @@ def assess_signal_tradability(pair: str, timeframe: str, entry: float | None) ->
             spread = abs(live_ask - live_bid)
         if spread_unit == "points":
             spread_points = calculate_spread_points(normalized_pair, live_bid, live_ask)
+            xau_spread_points = spread_points if "XAU" in normalized_pair else None
             normalized_spread = spread_points
             spread_pips = None
         elif spread_pips is None:
@@ -88,6 +91,7 @@ def assess_signal_tradability(pair: str, timeframe: str, entry: float | None) ->
         "spread": spread,
         "spread_pips": spread_pips,
         "spread_points": spread_points,
+        "xau_spread_points": xau_spread_points,
         "spread_unit": spread_unit,
         "normalized_spread": normalized_spread,
         "spread_status": spread_status,
@@ -114,12 +118,12 @@ def calculate_spread_points(pair: str, bid: float, ask: float) -> float:
     return round(abs(float(ask) - float(bid)) / point_size, 2)
 
 
-def classify_spread(spread_pips: float | None, threshold: float) -> str:
-    if spread_pips is None:
+def classify_spread(normalized_spread: float | None, threshold: float) -> str:
+    if normalized_spread is None:
         return SPREAD_UNKNOWN
-    if spread_pips <= threshold:
+    if normalized_spread <= threshold:
         return SPREAD_NORMAL
-    if spread_pips <= threshold * 2:
+    if normalized_spread <= threshold * 2:
         return SPREAD_ELEVATED
     return SPREAD_TOO_WIDE
 
@@ -156,6 +160,7 @@ def _unknown_result(pair: str, warning: str, tradable: bool) -> dict[str, Any]:
         "spread": None,
         "spread_pips": None,
         "spread_points": None,
+        "xau_spread_points": None,
         "spread_unit": spread_unit_for_pair(pair),
         "normalized_spread": None,
         "spread_status": SPREAD_UNKNOWN,

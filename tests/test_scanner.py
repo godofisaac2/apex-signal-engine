@@ -38,6 +38,7 @@ def _signal(
         "spread_status": "NORMAL",
         "spread_pips": 1.0,
         "spread_points": None,
+        "xau_spread_points": None,
         "spread_unit": "pips",
         "normalized_spread": 1.0,
         "price_reconciliation_status": "PASS",
@@ -112,6 +113,7 @@ def test_scanner_endpoint_returns_ranked_opportunities() -> None:
             "spread_status",
             "spread_pips",
             "spread_points",
+            "xau_spread_points",
             "spread_unit",
             "normalized_spread",
             "price_reconciliation_status",
@@ -170,6 +172,7 @@ def test_scanner_preserves_xauusd_spread_point_fields() -> None:
                 **_signal("XAUUSD", DIRECTION_BUY, 84, status="ACTIVE", publish_eligible=True, quality_grade="A"),
                 "spread_pips": None,
                 "spread_points": 40.0,
+                "xau_spread_points": 40.0,
                 "spread_unit": "points",
                 "normalized_spread": 40.0,
             }
@@ -180,6 +183,7 @@ def test_scanner_preserves_xauusd_spread_point_fields() -> None:
     assert item["pair"] == "XAUUSD"
     assert item["spread_pips"] is None
     assert item["spread_points"] == 40.0
+    assert item["xau_spread_points"] == 40.0
     assert item["spread_unit"] == "points"
     assert item["normalized_spread"] == 40.0
 

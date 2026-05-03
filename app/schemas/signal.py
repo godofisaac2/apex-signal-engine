@@ -40,6 +40,7 @@ class SignalResponse(BaseModel):
     spread: Optional[float] = None
     spread_pips: Optional[float] = None
     spread_points: Optional[float] = None
+    xau_spread_points: Optional[float] = None
     spread_unit: Optional[str] = None
     normalized_spread: Optional[float] = None
     spread_status: Optional[str] = None

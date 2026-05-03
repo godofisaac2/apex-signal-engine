@@ -32,6 +32,8 @@ class TechnicalSummaryResponse(BaseModel):
     severe_conflict: Optional[bool] = None
     late_entry_warning: Optional[bool] = None
     publish_blockers: List[str] = Field(default_factory=list)
+    publish_eligible: Optional[bool] = None
+    quality_grade: Optional[str] = None
     scoring_breakdown: Dict[str, int]
     reasons: TechnicalSummaryReasons
     timeframe_breakdown: List[Dict[str, Any]] = Field(default_factory=list)
@@ -58,8 +60,15 @@ class MultiTimeframeTechnicalSummaryRow(BaseModel):
     indicator_summary: str
     score: int
     confidence: Optional[int] = None
+    raw_confidence: Optional[int] = None
     confidence_band: Optional[str] = None
     qa_status: Optional[str] = None
+    conflict_count: Optional[int] = None
+    severe_conflict: Optional[bool] = None
+    late_entry_warning: Optional[bool] = None
+    publish_blockers: List[str] = Field(default_factory=list)
+    publish_eligible: Optional[bool] = None
+    quality_grade: Optional[str] = None
     direction: Optional[str] = None
     bias: Optional[str] = None
     trend_state: Optional[str] = None

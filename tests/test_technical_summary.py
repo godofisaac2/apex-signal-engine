@@ -155,6 +155,8 @@ def test_signal_and_technical_summary_primary_qa_are_consistent(monkeypatch) -> 
     assert summary["primary_signal_qa_status"] == signal["qa_status"]
     assert primary_row["confidence"] == signal["confidence"]
     assert primary_row["qa_status"] == signal["qa_status"]
+    assert primary_row["publish_eligible"] == signal["publish_eligible"]
+    assert primary_row["publish_blockers"] == signal["publish_blockers"]
     assert isinstance(summary["mtf_adjusted_confidence"], int)
     assert summary["mtf_decision"] == summary["decision"]
 
@@ -170,7 +172,21 @@ def test_multi_timeframe_summary_endpoint_returns_all_timeframes() -> None:
     assert "timeframes" not in payload
     for row in payload["rows"]:
         assert {"timeframe", "overall_summary", "moving_average_summary", "indicator_summary", "score"}.issubset(row)
-        for field in ["confidence", "confidence_band", "qa_status", "trend_state", "momentum_state", "volatility_state", "signal_strength"]:
+        for field in [
+            "confidence",
+            "raw_confidence",
+            "confidence_band",
+            "qa_status",
+            "conflict_count",
+            "severe_conflict",
+            "late_entry_warning",
+            "publish_blockers",
+            "publish_eligible",
+            "trend_state",
+            "momentum_state",
+            "volatility_state",
+            "signal_strength",
+        ]:
             assert field in row
         assert isinstance(row["score"], int)
 
@@ -236,6 +252,33 @@ def test_higher_timeframe_conflict_returns_review_or_avoid() -> None:
 
     assert decision["mtf_conflict"] is True
     assert decision["decision"] in {"REVIEW", "AVOID"}
+
+
+def test_multi_timeframe_decision_labels_primary_and_adjusted_confidence() -> None:
+    summaries = {
+        "5m": _summary(SUMMARY_BUY, confidence=76),
+        "15m": _summary(SUMMARY_BUY, confidence=76),
+        "1h": {
+            **_summary(SUMMARY_STRONG_BUY, confidence=84),
+            "primary_signal_confidence": 84,
+            "primary_signal_qa_status": "PASS",
+        },
+        "4h": _summary(SUMMARY_SELL, confidence=76),
+        "1d": _summary(SUMMARY_STRONG_SELL, confidence=84),
+    }
+
+    decision = build_multi_timeframe_decision(
+        pair="EURUSD",
+        primary_timeframe="1h",
+        summaries=summaries,
+        tradability={"tradable": True, "spread_status": "NORMAL", "price_reconciliation_status": "PASS"},
+    )
+
+    assert decision["primary_signal_confidence"] == 84
+    assert decision["primary_signal_qa_status"] == "PASS"
+    assert isinstance(decision["mtf_adjusted_confidence"], int)
+    assert decision["mtf_adjusted_confidence"] != decision["primary_signal_confidence"]
+    assert decision["mtf_decision"] == decision["decision"]
 
 
 def test_weak_noisy_setup_returns_wait() -> None:

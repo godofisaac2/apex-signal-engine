@@ -40,14 +40,23 @@ def _get_single_timeframe_summary(pair: str, timeframe: str) -> dict[str, Any]:
     summary = classify_technical_summary(indicators)
     direction = _direction_from_summary(summary["overall_summary"])
     status = quality.status_from_summary(summary["overall_summary"])
-    qa_analysis = quality.analyze_signal_quality(direction, summary, indicators)
-    primary_signal_confidence = quality.calibrated_confidence(
-        summary["overall_summary"],
-        summary,
-        status,
-        qa_analysis,
+    trade_levels = quality.calculate_trade_levels(
+        direction=direction,
+        price=indicators.get("latest_close"),
+        atr=indicators.get("atr"),
+        precision=quality.price_precision(pair),
     )
-    primary_signal_qa_status = quality.qa_status(status, primary_signal_confidence, qa_analysis)
+    tradability = assess_signal_tradability(pair=pair, timeframe=timeframe, entry=trade_levels["entry"])
+    quality_profile = quality.build_signal_quality_profile(
+        overall_summary=summary["overall_summary"],
+        technical_summary=summary,
+        indicators=indicators,
+        status=status,
+        direction=direction,
+        data_available=True,
+        trade_levels=trade_levels,
+        tradability=tradability,
+    )
     indicators.pop("dataframe", None)
 
     return {
@@ -55,38 +64,33 @@ def _get_single_timeframe_summary(pair: str, timeframe: str) -> dict[str, Any]:
         "timeframe": timeframe,
         "calculated_timestamp": indicators["calculated_timestamp"],
         "latest_close": indicators["latest_close"],
-        "primary_signal_confidence": primary_signal_confidence,
-        "primary_signal_qa_status": primary_signal_qa_status,
-        "confidence_band": quality.confidence_band(primary_signal_confidence),
-        "conflict_count": qa_analysis["conflict_count"],
-        "severe_conflict": qa_analysis["severe_conflict"],
-        "late_entry_warning": qa_analysis["late_entry_warning"],
-        "publish_blockers": [],
+        "primary_signal_confidence": quality_profile["confidence"],
+        "primary_signal_qa_status": quality_profile["qa_status"],
+        "confidence_band": quality_profile["confidence_band"],
+        "conflict_count": quality_profile["conflict_count"],
+        "severe_conflict": quality_profile["severe_conflict"],
+        "late_entry_warning": quality_profile["late_entry_warning"],
+        "publish_blockers": quality_profile["publish_blockers"],
+        "publish_eligible": quality_profile["publish_eligible"],
+        "quality_grade": quality_profile["quality_grade"],
         **summary,
     }
 
 
 def get_multi_timeframe_summary(pair: str) -> dict[str, Any]:
     summaries = {timeframe: _get_single_timeframe_summary(pair=pair, timeframe=timeframe) for timeframe in SUPPORTED_TIMEFRAMES}
-    rows = [
-        {
-            "timeframe": timeframe,
-            "overall_summary": summary["overall_summary"],
-            "moving_average_summary": summary["moving_average_summary"],
-            "indicator_summary": summary["indicator_summary"],
-            "score": summary["score"],
-            "confidence": summary["confidence"],
-            "confidence_band": quality.confidence_band(summary.get("primary_signal_confidence", summary["confidence"])),
-            "qa_status": summary.get("primary_signal_qa_status", _timeframe_qa_status(summary)),
-            "direction": _direction_from_summary(summary["overall_summary"]),
-            "bias": _bias_from_summary(summary["overall_summary"]),
-            "trend_state": _state_from_score(summary["scoring_breakdown"]["trend_score"], "Range"),
-            "momentum_state": _state_from_score(summary["scoring_breakdown"]["momentum_score"], "Flat"),
-            "volatility_state": _volatility_state(summary["scoring_breakdown"]["volatility_quality_score"]),
-            "signal_strength": summary["overall_summary"],
-        }
-        for timeframe, summary in summaries.items()
-    ]
+    rows = []
+    for timeframe, summary in summaries.items():
+        row = _timeframe_breakdown_row(timeframe, summary)
+        row.update(
+            {
+                "overall_summary": summary["overall_summary"],
+                "moving_average_summary": summary["moving_average_summary"],
+                "indicator_summary": summary["indicator_summary"],
+                "score": summary["score"],
+            }
+        )
+        rows.append(row)
     return {
         "pair": pair.upper(),
         "rows": rows,
@@ -459,8 +463,9 @@ def _confidence_from_score(score: int, summary: str, scoring_breakdown: dict[str
 
 def _timeframe_breakdown_row(timeframe: str, summary: dict[str, Any]) -> dict[str, Any]:
     scoring = summary["scoring_breakdown"]
-    confidence = int(summary.get("primary_signal_confidence", summary["confidence"]))
-    qa_status = summary.get("primary_signal_qa_status", _timeframe_qa_status(summary))
+    fallback_profile = _timeframe_quality_profile(summary)
+    confidence = int(summary.get("primary_signal_confidence", fallback_profile["confidence"]))
+    qa_status = summary.get("primary_signal_qa_status", fallback_profile["qa_status"])
     return {
         "timeframe": timeframe,
         "direction": _direction_from_summary(summary["overall_summary"]),
@@ -469,9 +474,12 @@ def _timeframe_breakdown_row(timeframe: str, summary: dict[str, Any]) -> dict[st
         "raw_confidence": summary["confidence"],
         "confidence_band": quality.confidence_band(confidence),
         "qa_status": qa_status,
-        "conflict_count": int(summary.get("conflict_count", 0)),
-        "severe_conflict": bool(summary.get("severe_conflict", False)),
-        "late_entry_warning": bool(summary.get("late_entry_warning", False)),
+        "conflict_count": int(summary.get("conflict_count", fallback_profile["conflict_count"])),
+        "severe_conflict": bool(summary.get("severe_conflict", fallback_profile["severe_conflict"])),
+        "late_entry_warning": bool(summary.get("late_entry_warning", fallback_profile["late_entry_warning"])),
+        "publish_blockers": summary.get("publish_blockers", fallback_profile["publish_blockers"]),
+        "publish_eligible": bool(summary.get("publish_eligible", fallback_profile["publish_eligible"])),
+        "quality_grade": summary.get("quality_grade", fallback_profile["quality_grade"]),
         "trend_state": _state_from_score(scoring["trend_score"], "Range"),
         "momentum_state": _state_from_score(scoring["momentum_score"], "Flat"),
         "volatility_state": _volatility_state(scoring["volatility_quality_score"]),
@@ -497,23 +505,20 @@ def _bias_from_summary(summary: str) -> str:
 
 
 def _timeframe_qa_status(summary: dict[str, Any]) -> str:
-    confidence = int(summary.get("confidence", 0))
-    direction = _direction_from_summary(summary.get("overall_summary", SUMMARY_NEUTRAL))
-    scoring = summary.get("scoring_breakdown", {})
-    conflicts = 0
-    if _opposed(scoring.get("trend_score", 0), scoring.get("moving_average_score", 0)):
-        conflicts += 1
-    if _opposed(scoring.get("moving_average_score", 0), scoring.get("indicator_score", 0)):
-        conflicts += 1
-    if direction == "NEUTRAL" or confidence < 50:
-        return "FAIL"
-    if conflicts or confidence < 65:
-        return "REVIEW"
-    return "PASS"
+    return _timeframe_quality_profile(summary)["qa_status"]
 
 
-def _opposed(left: int | float, right: int | float) -> bool:
-    return (left > 0 and right < 0) or (left < 0 and right > 0)
+def _timeframe_quality_profile(summary: dict[str, Any]) -> dict[str, Any]:
+    return quality.build_signal_quality_profile(
+        overall_summary=summary.get("overall_summary", SUMMARY_NEUTRAL),
+        technical_summary=summary,
+        indicators={},
+        status=quality.status_from_summary(summary.get("overall_summary", SUMMARY_NEUTRAL)),
+        direction=_direction_from_summary(summary.get("overall_summary", SUMMARY_NEUTRAL)),
+        data_available=True,
+        trade_levels={},
+        tradability={},
+    )
 
 
 def _state_from_score(score: int, neutral_label: str) -> str:

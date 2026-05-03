@@ -27,6 +27,7 @@ def _tradability(**overrides) -> dict:
         "spread": 0.02,
         "spread_pips": 1.0,
         "spread_points": None,
+        "xau_spread_points": None,
         "spread_unit": "pips",
         "normalized_spread": 1.0,
         "spread_status": "NORMAL",
@@ -99,6 +100,7 @@ def test_buy_signal_structure_and_risk_reward_calculation() -> None:
         "spread",
         "spread_pips",
         "spread_points",
+        "xau_spread_points",
         "spread_unit",
         "normalized_spread",
         "spread_status",
@@ -438,10 +440,48 @@ def test_xauusd_spread_uses_points_and_matching_threshold(monkeypatch) -> None:
 
     assert result["spread_unit"] == "points"
     assert result["spread_points"] == 40.0
+    assert result["xau_spread_points"] == 40.0
     assert result["spread_pips"] is None
     assert result["normalized_spread"] == 40.0
     assert result["spread_status"] == "NORMAL"
     assert result["tradable"] is True
+
+
+def test_xauusd_spread_threshold_is_interpreted_as_points() -> None:
+    import app.services.signal_tradability_service as tradability_service
+
+    assert tradability_service.spread_unit_for_pair("XAUUSD") == "points"
+    assert tradability_service.calculate_spread_points("XAUUSD", 2300.0, 2304.0) == 40.0
+    assert tradability_service.classify_spread(40.0, 50.0) == "NORMAL"
+    assert tradability_service.classify_spread(75.0, 50.0) == "ELEVATED"
+    assert tradability_service.classify_spread(125.0, 50.0) == "TOO_WIDE"
+
+
+def test_xauusd_normal_points_spread_does_not_block_publishing(monkeypatch) -> None:
+    monkeypatch.setattr(
+        signal_service,
+        "assess_signal_tradability",
+        lambda pair, timeframe, entry: _tradability(
+            spread_pips=None,
+            spread_points=40.0,
+            xau_spread_points=40.0,
+            spread_unit="points",
+            normalized_spread=40.0,
+            spread_status="NORMAL",
+        ),
+    )
+
+    signal = build_signal(
+        pair="XAUUSD",
+        timeframe="1h",
+        indicators=_indicators(price=2302.0, atr=2.0),
+        technical_summary=_technical_summary(SUMMARY_STRONG_BUY),
+    )
+
+    assert signal["spread_unit"] == "points"
+    assert signal["spread_points"] == 40.0
+    assert signal["xau_spread_points"] == 40.0
+    assert "Spread is too wide for safe publishing." not in signal["publish_blockers"]
 
 
 def test_xauusd_wide_points_spread_blocks_publishing(monkeypatch) -> None:
@@ -451,6 +491,7 @@ def test_xauusd_wide_points_spread_blocks_publishing(monkeypatch) -> None:
         lambda pair, timeframe, entry: _tradability(
             spread_pips=None,
             spread_points=300.0,
+            xau_spread_points=300.0,
             spread_unit="points",
             normalized_spread=300.0,
             spread_status="TOO_WIDE",
@@ -466,6 +507,7 @@ def test_xauusd_wide_points_spread_blocks_publishing(monkeypatch) -> None:
 
     assert signal["spread_unit"] == "points"
     assert signal["spread_points"] == 300.0
+    assert signal["xau_spread_points"] == 300.0
     assert signal["spread_pips"] is None
     assert signal["publish_eligible"] is False
     assert "Spread is too wide for safe publishing." in signal["publish_blockers"]

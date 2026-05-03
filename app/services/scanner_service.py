@@ -74,6 +74,7 @@ def _scanner_item(signal: dict[str, Any]) -> dict[str, Any]:
         "spread_status": signal.get("spread_status"),
         "spread_pips": signal.get("spread_pips"),
         "spread_points": signal.get("spread_points"),
+        "xau_spread_points": signal.get("xau_spread_points"),
         "spread_unit": signal.get("spread_unit"),
         "normalized_spread": signal.get("normalized_spread"),
         "price_reconciliation_status": signal.get("price_reconciliation_status"),

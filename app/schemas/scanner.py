@@ -23,6 +23,7 @@ class ScannerItem(BaseModel):
     spread_status: Optional[str] = None
     spread_pips: Optional[float] = None
     spread_points: Optional[float] = None
+    xau_spread_points: Optional[float] = None
     spread_unit: Optional[str] = None
     normalized_spread: Optional[float] = None
     price_reconciliation_status: Optional[str] = None

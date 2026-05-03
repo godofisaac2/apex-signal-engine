@@ -30,11 +30,6 @@ STATUS_WATCHLIST = "WATCHLIST"
 STATUS_NO_TRADE = "NO_TRADE"
 STATUS_DATA_UNAVAILABLE = "DATA_UNAVAILABLE"
 
-ATR_STOP_MULTIPLIER = 1.5
-ATR_TAKE_PROFIT_1_MULTIPLIER = 1.5
-ATR_TAKE_PROFIT_2_MULTIPLIER = 3.0
-
-
 class SignalNotFoundError(ValueError):
     pass
 
@@ -149,6 +144,7 @@ def build_data_unavailable_signal(pair: str, timeframe: str, error: str) -> dict
         "spread": None,
         "spread_pips": None,
         "spread_points": None,
+        "xau_spread_points": None,
         "spread_unit": _spread_unit(pair),
         "normalized_spread": None,
         "spread_status": "UNKNOWN",
@@ -172,36 +168,35 @@ def build_signal(
     direction = _direction_from_summary(overall_summary)
     status = _status_from_summary(overall_summary)
 
-    trade_levels = _calculate_trade_levels(
+    trade_levels = quality.calculate_trade_levels(
         direction=direction,
         price=price,
         atr=atr,
-        precision=_price_precision(pair),
+        precision=quality.price_precision(pair),
     )
-    qa_analysis = quality.analyze_signal_quality(direction, technical_summary, indicators)
-    scoring_breakdown = _build_scoring_breakdown(
-        technical_summary,
-        trade_levels,
-        conflict_penalty=-qa_analysis["conflict_penalty"],
-    )
-    confidence = quality.calibrated_confidence(overall_summary, technical_summary, status, qa_analysis)
-    qa_status = quality.qa_status(status, confidence, qa_analysis)
     tradability = assess_signal_tradability(
         pair=pair,
         timeframe=timeframe,
         entry=trade_levels["entry"],
     )
-    publish_blockers = quality.publish_blockers(
+    quality_profile = quality.build_signal_quality_profile(
+        overall_summary=overall_summary,
+        technical_summary=technical_summary,
+        indicators=indicators,
         status=status,
-        confidence=confidence,
+        direction=direction,
         data_available=True,
-        severe_conflict=qa_analysis["severe_conflict"],
-        qa_status_value=qa_status,
         trade_levels=trade_levels,
         tradability=tradability,
     )
+    confidence = quality_profile["confidence"]
+    scoring_breakdown = _build_scoring_breakdown(
+        technical_summary,
+        trade_levels,
+        conflict_penalty=-quality_profile["conflict_penalty"],
+    )
     warnings = _build_warnings(status, overall_summary, confidence, indicators, trade_levels)
-    warnings.extend(qa_analysis["warnings"])
+    warnings.extend(quality_profile["warnings"])
 
     signal = {
         "signal_id": _build_signal_id(pair, timeframe, indicators["calculated_timestamp"]),
@@ -221,60 +216,19 @@ def build_signal(
         "status": status,
         "outcome_status": _default_outcome_status(status),
         "scoring_breakdown": scoring_breakdown,
-        "quality_grade": quality.quality_grade(confidence, status),
-        "publish_eligible": not publish_blockers,
-        "qa_status": qa_status,
-        "conflict_count": qa_analysis["conflict_count"],
-        "severe_conflict": qa_analysis["severe_conflict"],
-        "late_entry_warning": qa_analysis["late_entry_warning"],
-        "confidence_band": quality.confidence_band(confidence),
-        "publish_blockers": publish_blockers,
+        "quality_grade": quality_profile["quality_grade"],
+        "publish_eligible": quality_profile["publish_eligible"],
+        "qa_status": quality_profile["qa_status"],
+        "conflict_count": quality_profile["conflict_count"],
+        "severe_conflict": quality_profile["severe_conflict"],
+        "late_entry_warning": quality_profile["late_entry_warning"],
+        "confidence_band": quality_profile["confidence_band"],
+        "publish_blockers": quality_profile["publish_blockers"],
         "warnings": _unique_messages(warnings),
         **tradability,
         "data_available": True,
     }
     return signal
-
-
-def _calculate_trade_levels(
-    direction: str,
-    price: float | None,
-    atr: float | None,
-    precision: int,
-) -> dict[str, float | str | None]:
-    if direction == DIRECTION_NEUTRAL or price is None or atr is None or atr <= 0:
-        return {
-            "entry": None,
-            "stop_loss": None,
-            "take_profit_1": None,
-            "take_profit_2": None,
-            "risk_reward": None,
-        }
-
-    stop_distance = atr * ATR_STOP_MULTIPLIER
-    take_profit_1_distance = atr * ATR_TAKE_PROFIT_1_MULTIPLIER
-    take_profit_2_distance = atr * ATR_TAKE_PROFIT_2_MULTIPLIER
-
-    if direction == DIRECTION_BUY:
-        stop_loss = price - stop_distance
-        take_profit_1 = price + take_profit_1_distance
-        take_profit_2 = price + take_profit_2_distance
-        risk = price - stop_loss
-        reward = take_profit_2 - price
-    else:
-        stop_loss = price + stop_distance
-        take_profit_1 = price - take_profit_1_distance
-        take_profit_2 = price - take_profit_2_distance
-        risk = stop_loss - price
-        reward = price - take_profit_2
-
-    return {
-        "entry": round(price, precision),
-        "stop_loss": round(stop_loss, precision),
-        "take_profit_1": round(take_profit_1, precision),
-        "take_profit_2": round(take_profit_2, precision),
-        "risk_reward": f"1:{round(reward / risk, 1)}",
-    }
 
 
 def _direction_from_summary(summary: str) -> str:
@@ -385,11 +339,7 @@ def _build_signal_id(pair: str, timeframe: str, calculated_timestamp: str) -> st
 
 
 def _price_precision(pair: str) -> int:
-    if pair == "XAUUSD":
-        return 2
-    if pair.endswith("JPY"):
-        return 3
-    return 5
+    return quality.price_precision(pair)
 
 
 def _spread_unit(pair: str) -> str:

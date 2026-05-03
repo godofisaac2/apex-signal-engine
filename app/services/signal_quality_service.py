@@ -20,6 +20,10 @@ SUMMARY_NEUTRAL = "NEUTRAL"
 SUMMARY_SELL = "SELL"
 SUMMARY_STRONG_SELL = "STRONG_SELL"
 
+ATR_STOP_MULTIPLIER = 1.5
+ATR_TAKE_PROFIT_1_MULTIPLIER = 1.5
+ATR_TAKE_PROFIT_2_MULTIPLIER = 3.0
+
 
 def direction_from_summary(summary: str) -> str:
     if summary in {SUMMARY_STRONG_BUY, SUMMARY_BUY}:
@@ -42,7 +46,7 @@ def analyze_signal_quality(
     technical_summary: dict[str, Any],
     indicators: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    indicators = indicators or {}
+    indicators = _normalized_indicators(indicators or {})
     breakdown = technical_summary.get("scoring_breakdown", {})
     trend_score = int(breakdown.get("trend_score", 0))
     moving_average_score = int(breakdown.get("moving_average_score", 0))
@@ -255,6 +259,108 @@ def publish_blockers(
     if risk_reward_number(trade_levels.get("risk_reward")) < 1.5:
         blockers.append("Signal risk/reward is below 1:1.5.")
     return _unique_messages(blockers)
+
+
+def build_signal_quality_profile(
+    overall_summary: str,
+    technical_summary: dict[str, Any],
+    indicators: dict[str, Any] | None = None,
+    status: str | None = None,
+    direction: str | None = None,
+    data_available: bool = True,
+    trade_levels: dict[str, float | str | None] | None = None,
+    tradability: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Shared QA, confidence, and publish calibration for all signal surfaces."""
+    status = status or status_from_summary(overall_summary)
+    direction = direction or direction_from_summary(overall_summary)
+    qa_analysis = analyze_signal_quality(direction, technical_summary, indicators)
+    confidence = calibrated_confidence(overall_summary, technical_summary, status, qa_analysis)
+    qa_status_value = qa_status(status, confidence, qa_analysis)
+    trade_levels = trade_levels or {}
+    tradability = tradability or {}
+    blockers = publish_blockers(
+        status=status,
+        confidence=confidence,
+        data_available=data_available,
+        severe_conflict=bool(qa_analysis["severe_conflict"]),
+        qa_status_value=qa_status_value,
+        trade_levels=trade_levels,
+        tradability=tradability,
+    )
+
+    return {
+        "confidence": confidence,
+        "confidence_band": confidence_band(confidence),
+        "qa_status": qa_status_value,
+        "conflict_count": int(qa_analysis["conflict_count"]),
+        "severe_conflict": bool(qa_analysis["severe_conflict"]),
+        "late_entry_warning": bool(qa_analysis["late_entry_warning"]),
+        "conflict_penalty": int(qa_analysis["conflict_penalty"]),
+        "publish_blockers": blockers,
+        "publish_eligible": not blockers,
+        "quality_grade": quality_grade(confidence, status),
+        "warnings": qa_analysis["warnings"],
+    }
+
+
+def calculate_trade_levels(
+    direction: str,
+    price: float | None,
+    atr: float | None,
+    precision: int,
+) -> dict[str, float | str | None]:
+    if direction == DIRECTION_NEUTRAL or price is None or atr is None or atr <= 0:
+        return {
+            "entry": None,
+            "stop_loss": None,
+            "take_profit_1": None,
+            "take_profit_2": None,
+            "risk_reward": None,
+        }
+
+    stop_distance = atr * ATR_STOP_MULTIPLIER
+    take_profit_1_distance = atr * ATR_TAKE_PROFIT_1_MULTIPLIER
+    take_profit_2_distance = atr * ATR_TAKE_PROFIT_2_MULTIPLIER
+
+    if direction == DIRECTION_BUY:
+        stop_loss = price - stop_distance
+        take_profit_1 = price + take_profit_1_distance
+        take_profit_2 = price + take_profit_2_distance
+        risk = price - stop_loss
+        reward = take_profit_2 - price
+    else:
+        stop_loss = price + stop_distance
+        take_profit_1 = price - take_profit_1_distance
+        take_profit_2 = price - take_profit_2_distance
+        risk = stop_loss - price
+        reward = price - take_profit_2
+
+    return {
+        "entry": round(price, precision),
+        "stop_loss": round(stop_loss, precision),
+        "take_profit_1": round(take_profit_1, precision),
+        "take_profit_2": round(take_profit_2, precision),
+        "risk_reward": f"1:{round(reward / risk, 1)}",
+    }
+
+
+def price_precision(pair: str) -> int:
+    normalized = str(pair).upper().replace("/", "").replace("_", "")
+    if normalized == "XAUUSD":
+        return 2
+    if normalized.endswith("JPY"):
+        return 3
+    return 5
+
+
+def _normalized_indicators(indicators: dict[str, Any]) -> dict[str, Any]:
+    normalized = dict(indicators)
+    stochastic = normalized.get("stochastic")
+    if isinstance(stochastic, dict):
+        normalized.setdefault("stochastic_k", stochastic.get("k"))
+        normalized.setdefault("stochastic_d", stochastic.get("d"))
+    return normalized
 
 
 def _opposed(left: int | float, right: int | float) -> bool:

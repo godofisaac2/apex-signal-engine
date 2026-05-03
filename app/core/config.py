@@ -61,10 +61,16 @@ def _load_settings() -> Settings:
         "GBPJPY": 5.0,
         "XAUUSD": 50.0,
     }
-    spread_thresholds = {
-        pair: float(os.getenv(f"MAX_SPREAD_{pair}", os.getenv(f"MAX_SPREAD_PIPS_{pair}", str(default))))
-        for pair, default in default_spreads.items()
-    }
+    spread_thresholds = {}
+    for pair, default in default_spreads.items():
+        if pair == "XAUUSD":
+            raw_threshold = os.getenv(
+                "MAX_SPREAD_POINTS_XAUUSD",
+                os.getenv("MAX_SPREAD_XAUUSD", os.getenv("MAX_SPREAD_PIPS_XAUUSD", str(default))),
+            )
+        else:
+            raw_threshold = os.getenv(f"MAX_SPREAD_PIPS_{pair}", os.getenv(f"MAX_SPREAD_{pair}", str(default)))
+        spread_thresholds[pair] = float(raw_threshold)
 
     return Settings(
         cors_origins=[origin.strip() for origin in cors_origins.split(",") if origin.strip()],
