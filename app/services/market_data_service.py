@@ -20,6 +20,7 @@ from app.services.data_providers import (
     MockMarketDataProvider,
     validate_candle_data,
 )
+from app.services.cache_service import candle_ttl_seconds, signal_engine_cache
 
 
 ACCEPTED_MARKET_DATA_MODES = {"mock", "csv", "live_stub", "live", "apex_http"}
@@ -43,7 +44,15 @@ def get_candles(
     mode: str | None = None,
 ) -> list[dict[str, str | float]]:
     provider = get_market_data_provider(mode=mode)
-    return provider.get_candles(pair=pair, timeframe=timeframe, limit=limit)
+    key = f"{mode or _normalized_mode()}:{settings.apex_data_base_url}:{pair}:{timeframe}:{limit}"
+    candles, _meta = signal_engine_cache.get_or_refresh(
+        "candles",
+        key,
+        ttl_seconds=candle_ttl_seconds(timeframe),
+        throttle_seconds=10,
+        loader=lambda: provider.get_candles(pair=pair, timeframe=timeframe, limit=limit),
+    )
+    return candles
 
 
 def get_latest_price(pair: str, timeframe: str = "1h", mode: str | None = None) -> float:

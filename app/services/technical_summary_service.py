@@ -8,6 +8,7 @@ from app.services.indicator_service import calculate_indicators
 from app.services.market_data_service import MIN_CANDLES_PER_SERIES, SUPPORTED_TIMEFRAMES, get_candles
 from app.services import signal_quality_service as quality
 from app.services.signal_tradability_service import assess_signal_tradability
+from app.services.final_decision_service import build_final_trade_decision
 
 
 SUMMARY_STRONG_BUY = "STRONG_BUY"
@@ -31,6 +32,7 @@ def get_technical_summary(pair: str, timeframe: str) -> dict[str, Any]:
     return {
         **primary,
         **decision,
+        "final_decision": build_final_trade_decision({**primary, **decision, **decision.get("tradability", {})}, primary_timeframe=timeframe),
     }
 
 

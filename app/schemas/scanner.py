@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel
 
@@ -43,3 +43,10 @@ class ScannerResponse(BaseModel):
     min_confidence: Optional[int]
     count: int
     opportunities: List[ScannerItem]
+    final_decisions: Optional[Dict[str, Dict[str, Any]]] = None
+    source: Optional[str] = None
+    cache_age_seconds: Optional[float] = None
+    last_refreshed_at: Optional[str] = None
+    stale: Optional[bool] = None
+    cache_status: Optional[str] = None
+    warning: Optional[str] = None

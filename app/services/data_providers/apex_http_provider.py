@@ -205,6 +205,11 @@ class ApexHttpMarketDataProvider:
     @classmethod
     def clear_cache(cls) -> None:
         cls._candle_cache.clear()
+        try:
+            from app.services.cache_service import signal_engine_cache
+            signal_engine_cache.clear()
+        except Exception:
+            pass
 
     @classmethod
     def _cached_candles(cls, cache_key: tuple[str, str, str, int]) -> dict[str, Any] | None:

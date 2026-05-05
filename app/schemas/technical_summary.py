@@ -51,6 +51,13 @@ class TechnicalSummaryResponse(BaseModel):
     key_risks: List[str] = Field(default_factory=list)
     next_confirmation_to_watch: Optional[str] = None
     tradability: Dict[str, Any] = Field(default_factory=dict)
+    final_decision: Optional[Dict[str, Any]] = None
+    source: Optional[str] = None
+    cache_age_seconds: Optional[float] = None
+    last_refreshed_at: Optional[str] = None
+    stale: Optional[bool] = None
+    cache_status: Optional[str] = None
+    warning: Optional[str] = None
 
 
 class MultiTimeframeTechnicalSummaryRow(BaseModel):

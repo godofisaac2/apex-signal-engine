@@ -50,6 +50,8 @@ from app.services.signal_history_service import (
 from app.services.signal_service import SignalNotFoundError, get_signal_by_id, get_signals
 from app.services.telegram_service import TelegramPublishError, send_signal_to_telegram
 from app.services.technical_summary_service import get_multi_timeframe_summary, get_technical_summary
+from app.services.cache_service import ENDPOINT_TTLS, signal_engine_cache, with_cache_metadata
+from app.services.final_decision_service import build_final_trade_decision
 
 router = APIRouter()
 
@@ -74,7 +76,9 @@ def supported_pairs() -> dict[str, list[str]]:
 
 @router.get("/market-data/status")
 def market_data_status() -> dict[str, Any]:
-    return get_market_data_status()
+    status = get_market_data_status()
+    status["cache_diagnostics"] = signal_engine_cache.diagnostics()
+    return status
 
 
 @router.get("/market-data/reconciliation/{pair}")
@@ -128,7 +132,14 @@ def indicators(pair: str, timeframe: str = Query(default="1h")) -> dict[str, Any
 @router.get("/technical-summary", response_model=TechnicalSummaryResponse)
 def technical_summary_query(pair: str = Query(default="EURUSD"), timeframe: str = Query(default="1h")) -> dict[str, Any]:
     try:
-        return get_technical_summary(pair=pair, timeframe=timeframe)
+        payload, meta = signal_engine_cache.get_or_refresh(
+            "technical_summary",
+            f"{settings.market_data_mode}:{settings.apex_data_base_url}:{pair.upper()}:{timeframe}",
+            ttl_seconds=ENDPOINT_TTLS["technical_summary"],
+            throttle_seconds=10,
+            loader=lambda: get_technical_summary(pair=pair, timeframe=timeframe),
+        )
+        return with_cache_metadata(payload, meta)
     except MarketDataValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -136,7 +147,14 @@ def technical_summary_query(pair: str = Query(default="EURUSD"), timeframe: str 
 @router.get("/technical-summary/{pair}", response_model=TechnicalSummaryResponse)
 def technical_summary(pair: str, timeframe: str = Query(default="1h")) -> dict[str, Any]:
     try:
-        return get_technical_summary(pair=pair, timeframe=timeframe)
+        payload, meta = signal_engine_cache.get_or_refresh(
+            "technical_summary",
+            f"{settings.market_data_mode}:{settings.apex_data_base_url}:{pair.upper()}:{timeframe}",
+            ttl_seconds=ENDPOINT_TTLS["technical_summary"],
+            throttle_seconds=10,
+            loader=lambda: get_technical_summary(pair=pair, timeframe=timeframe),
+        )
+        return with_cache_metadata(payload, meta)
     except MarketDataValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -156,13 +174,21 @@ def signals(
     limit: Optional[int] = Query(default=None),
 ) -> dict[str, Any]:
     try:
-        signal_data = get_signals(pair=pair, timeframe=timeframe, limit=limit)
+        signal_data, meta = signal_engine_cache.get_or_refresh(
+            "signals",
+            f"{settings.market_data_mode}:{settings.apex_data_base_url}:{pair or 'ALL'}:{timeframe or 'ALL'}:{limit or 'default'}",
+            ttl_seconds=ENDPOINT_TTLS["signals"],
+            throttle_seconds=10,
+            loader=lambda: get_signals(pair=pair, timeframe=timeframe, limit=limit),
+        )
     except MarketDataValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     record_signals_history(signal_data)
     return {
         "count": len(signal_data),
         "signals": signal_data,
+        "final_decisions": {s["signal_id"]: build_final_trade_decision(s, primary_timeframe=s.get("timeframe", timeframe or "1h")) for s in signal_data},
+        **{k: meta.get(k) for k in ("source", "cache_age_seconds", "last_refreshed_at", "stale", "cache_status", "warning") if k in meta},
     }
 
 
@@ -183,11 +209,28 @@ def scanner(
     min_confidence: Optional[int] = Query(default=None),
 ) -> dict[str, Any]:
     try:
-        return scan_market(
-            timeframe=timeframe,
-            direction=direction,
-            min_confidence=min_confidence,
+        payload, meta = signal_engine_cache.get_or_refresh(
+            "scanner",
+            f"{settings.market_data_mode}:{settings.apex_data_base_url}:{timeframe}:{direction or 'ANY'}:{min_confidence if min_confidence is not None else 'ANY'}",
+            ttl_seconds=ENDPOINT_TTLS["scanner"],
+            throttle_seconds=10,
+            loader=lambda: scan_market(
+                timeframe=timeframe,
+                direction=direction,
+                min_confidence=min_confidence,
+            ),
         )
+        payload = dict(payload)
+        if meta.get("source") == "cache":
+            try:
+                record_signals_history(get_signals(timeframe=timeframe))
+            except Exception:
+                pass
+        payload["final_decisions"] = {
+            f"{item.get('pair')}:{timeframe}": build_final_trade_decision(item, primary_timeframe=timeframe)
+            for item in payload.get("opportunities", [])
+        }
+        return with_cache_metadata(payload, meta)
     except (MarketDataValidationError, ScannerValidationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
