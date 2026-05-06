@@ -97,7 +97,9 @@ def test_matrix_payload_stable_when_30m_is_unsupported():
     payload = get_technical_matrix("EURUSD")
     row = next(item for item in payload["matrix"] if item["timeframe"] == "30m")
 
+    required = [item for item in payload["matrix"] if item["timeframe"] in {"15m", "1h", "4h", "1d"}]
     assert row["summary"] == "DATA_UNAVAILABLE"
     assert row["data_available"] is False
     assert row.get("unsupported") is True
+    assert payload["partial"] is any(not item["data_available"] for item in required)
     assert "overall" in payload

@@ -12,12 +12,14 @@ from app.services.timeframe_roles import timeframe_role
 
 MATRIX_TIMEFRAMES = ["5m", "15m", "30m", "1h", "4h", "1d"]
 MATRIX_TTLS = {"5m": 60, "15m": 120, "30m": 180, "1h": 300, "4h": 900, "1d": 1800}
+REQUIRED_DECISION_TIMEFRAMES = {"15m", "1h", "4h", "1d"}
 
 
 def get_technical_matrix(pair: str) -> dict[str, Any]:
     normalized_pair = normalize_pair(pair)
     rows = []
     warnings = []
+    blocking_warnings = []
     source = "cache"
     last_refreshed = None
     max_age = 0.0
@@ -25,7 +27,10 @@ def get_technical_matrix(pair: str) -> dict[str, Any]:
     for timeframe in MATRIX_TIMEFRAMES:
         if timeframe not in SUPPORTED_TIMEFRAMES:
             rows.append(_unsupported_row(timeframe))
-            warnings.append({"timeframe": timeframe, "status": "UNSUPPORTED", "message": f"{timeframe} is not supported by the current engine."})
+            warning = {"timeframe": timeframe, "status": "UNSUPPORTED", "message": f"{timeframe} is not supported by the current engine."}
+            warnings.append(warning)
+            if timeframe in REQUIRED_DECISION_TIMEFRAMES:
+                blocking_warnings.append(warning)
             continue
         row, meta = _cached_matrix_row(normalized_pair, timeframe)
         rows.append(row)
@@ -36,7 +41,10 @@ def get_technical_matrix(pair: str) -> dict[str, Any]:
         if meta.get("cache_age_seconds") is not None:
             max_age = max(max_age, float(meta.get("cache_age_seconds") or 0))
         if not row.get("data_available"):
-            warnings.append({"timeframe": timeframe, "status": "DATA_UNAVAILABLE", "message": f"{timeframe} data unavailable."})
+            warning = {"timeframe": timeframe, "status": "DATA_UNAVAILABLE", "message": f"{timeframe} data unavailable."}
+            warnings.append(warning)
+            if timeframe in REQUIRED_DECISION_TIMEFRAMES:
+                blocking_warnings.append(warning)
 
     overall = _overall(rows)
     return {
@@ -47,7 +55,7 @@ def get_technical_matrix(pair: str) -> dict[str, Any]:
         "last_refreshed_at": last_refreshed,
         "cache_age_seconds": round(max_age, 3),
         "stale": any(row.get("stale") for row in rows),
-        "partial": bool(warnings),
+        "partial": bool(blocking_warnings),
         "warnings": warnings,
         "matrix": rows,
         "overall": overall,
