@@ -4,10 +4,12 @@ from typing import Any, Optional
 
 from app.schemas.copilot import COPILOT_DISCLAIMER
 from app.services.market_data_service import SUPPORTED_PAIRS
+from app.services.cache_service import ENDPOINT_TTLS, signal_engine_cache, with_cache_metadata
 from app.services.scanner_service import scan_market
 from app.services.signal_history_service import get_history_performance
 from app.services.signal_service import DIRECTION_BUY, DIRECTION_SELL, STATUS_ACTIVE, STATUS_WATCHLIST, get_signal, get_signals
 from app.services.technical_summary_service import get_multi_timeframe_summary, get_technical_summary
+from app.services.technical_matrix_service import get_technical_matrix
 
 
 SUPPORTED_CONTEXT_TYPES = {"general", "signal", "scanner", "technical", "telegram", "performance"}
@@ -68,7 +70,14 @@ def _detect_intent(question: str, context_type: str) -> str:
 
 
 def _best_signal_answer(question: str, pair: Optional[str], timeframe: str) -> dict[str, Any]:
-    scanner = scan_market(timeframe=timeframe)
+    scanner_raw, scanner_meta = signal_engine_cache.get_or_refresh(
+        "scanner",
+        f"copilot:{timeframe}",
+        ttl_seconds=ENDPOINT_TTLS["scanner"],
+        throttle_seconds=10,
+        loader=lambda: scan_market(timeframe=timeframe),
+    )
+    scanner = with_cache_metadata(scanner_raw, scanner_meta)
     opportunities = scanner["opportunities"]
     if pair:
         opportunities = [item for item in opportunities if item["pair"] == pair]
@@ -107,15 +116,23 @@ def _explain_signal_answer(question: str, pair: Optional[str], timeframe: str) -
 
 def _technical_summary_answer(question: str, pair: Optional[str], timeframe: str) -> dict[str, Any]:
     selected_pair = pair or _default_pair()
-    summary = get_technical_summary(pair=selected_pair, timeframe=timeframe)
+    summary_raw, summary_meta = signal_engine_cache.get_or_refresh(
+        "technical_summary",
+        f"copilot:{selected_pair}:{timeframe}",
+        ttl_seconds=ENDPOINT_TTLS["technical_summary"],
+        throttle_seconds=10,
+        loader=lambda: get_technical_summary(pair=selected_pair, timeframe=timeframe),
+    )
+    summary = with_cache_metadata(summary_raw, summary_meta)
     multi = get_multi_timeframe_summary(pair=selected_pair)
+    matrix = get_technical_matrix(pair=selected_pair)
     answer = (
         f"{summary['pair']} {timeframe} technical summary is {summary['overall_summary']}. "
         f"Moving averages are {summary['moving_average_summary']} and indicators are {summary['indicator_summary']}. "
         f"Multi-timeframe bias is {multi['multi_timeframe_bias']}."
     )
     suggested = ["Compare the selected timeframe with the multi-timeframe bias.", "Check signal confidence before acting."]
-    return _response("technical_summary", answer, summary["pair"], timeframe, {"summary": summary, "multi_timeframe": multi}, suggested)
+    return _response("technical_summary", answer, summary["pair"], timeframe, {"summary": summary, "multi_timeframe": multi, "technical_matrix": matrix}, suggested)
 
 
 def _telegram_candidates_answer(question: str, timeframe: str) -> dict[str, Any]:
@@ -186,15 +203,59 @@ def _response(
     supporting_data: dict[str, Any],
     suggested_actions: list[str],
 ) -> dict[str, Any]:
+    data_context = _data_context(supporting_data)
+    if _context_requires_rescan(data_context, supporting_data):
+        answer = "Data is stale/incomplete. Re-scan before acting. " + answer
     return {
         "answer": answer,
         "intent": intent,
         "pair": pair,
         "timeframe": timeframe,
         "supporting_data": supporting_data,
+        "data_context": data_context,
         "suggested_actions": suggested_actions,
         "disclaimer": COPILOT_DISCLAIMER,
     }
+
+
+def _data_context(supporting_data: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "signal_data": _context_item(supporting_data.get("signal") or supporting_data.get("top_signal")),
+        "broker_quote": _quote_context(supporting_data),
+        "technical_summary": _context_item(supporting_data.get("summary")),
+        "scanner": _context_item(supporting_data.get("scanner")),
+        "journal": _context_item(supporting_data.get("performance")),
+    }
+
+
+def _context_item(payload: Any) -> dict[str, Any]:
+    if isinstance(payload, dict):
+        return {
+            "source": payload.get("source", "live"),
+            "last_refreshed_at": payload.get("last_refreshed_at"),
+            "cache_age_seconds": payload.get("cache_age_seconds", 0),
+            "stale": bool(payload.get("stale", False)),
+        }
+    return {"source": "unavailable", "last_refreshed_at": None, "cache_age_seconds": None, "stale": False}
+
+
+def _quote_context(supporting_data: dict[str, Any]) -> dict[str, Any]:
+    signal = supporting_data.get("signal") or supporting_data.get("top_signal") or {}
+    if isinstance(signal, dict):
+        return {
+            "source": signal.get("quote_source") or signal.get("price_source") or "live",
+            "last_refreshed_at": signal.get("quote_time"),
+            "cache_age_seconds": signal.get("quote_cache_age_seconds", signal.get("quote_age_seconds", 0)),
+            "stale": bool(signal.get("stale_quote", signal.get("quote_fresh") is False)),
+        }
+    return {"source": "unavailable", "last_refreshed_at": None, "cache_age_seconds": None, "stale": False}
+
+
+def _context_requires_rescan(data_context: dict[str, Any], supporting_data: dict[str, Any]) -> bool:
+    if any(item.get("stale") for item in data_context.values()):
+        return True
+    matrix = supporting_data.get("technical_matrix") or {}
+    return bool(matrix.get("partial") or any(not row.get("data_available", True) for row in matrix.get("matrix", [])))
 
 
 def _resolve_pair(pair: Optional[str], question: str) -> Optional[str]:

@@ -21,5 +21,6 @@ class CopilotAskResponse(BaseModel):
     pair: Optional[str]
     timeframe: Optional[str]
     supporting_data: Dict[str, Any]
+    data_context: Dict[str, Any]
     suggested_actions: List[str]
     disclaimer: str = COPILOT_DISCLAIMER

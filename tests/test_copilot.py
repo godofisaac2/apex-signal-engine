@@ -13,6 +13,7 @@ def _ask(question: str, **payload):
     data = response.json()
     assert data["answer"]
     assert isinstance(data["supporting_data"], dict)
+    assert isinstance(data["data_context"], dict)
     assert data["disclaimer"] == COPILOT_DISCLAIMER
     return data
 
@@ -49,6 +50,22 @@ def test_copilot_answers_technical_summary_question() -> None:
     assert payload["pair"] == "GBPJPY"
     assert "summary" in payload["supporting_data"]
     assert "multi_timeframe" in payload["supporting_data"]
+    assert "technical_summary" in payload["data_context"]
+
+
+def test_copilot_warns_when_stale_or_incomplete_data_is_used(monkeypatch) -> None:
+    from app.services import copilot_service as svc
+
+    def fake_matrix(pair: str):
+        return {
+            "partial": True,
+            "matrix": [{"timeframe": "1d", "summary": "DATA_UNAVAILABLE", "data_available": False}],
+        }
+
+    monkeypatch.setattr(svc, "get_technical_matrix", fake_matrix)
+    payload = _ask("technical summary for EURUSD", pair="EURUSD", timeframe="1h")
+
+    assert "Data is stale/incomplete. Re-scan before acting." in payload["answer"]
 
 
 def test_copilot_answers_performance_question() -> None:

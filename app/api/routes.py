@@ -50,6 +50,7 @@ from app.services.signal_history_service import (
 from app.services.signal_service import SignalNotFoundError, get_signal_by_id, get_signals
 from app.services.telegram_service import TelegramPublishError, send_signal_to_telegram
 from app.services.technical_summary_service import get_multi_timeframe_summary, get_technical_summary
+from app.services.technical_matrix_service import get_technical_matrix
 from app.services.cache_service import ENDPOINT_TTLS, signal_engine_cache, with_cache_metadata
 from app.services.final_decision_service import build_final_trade_decision
 from app.services.timeframe_roles import TIMEFRAME_ROLES, timeframe_role
@@ -164,6 +165,14 @@ def technical_summary(pair: str, timeframe: str = Query(default="1h")) -> dict[s
 def multi_timeframe_technical_summary(pair: str) -> dict[str, Any]:
     try:
         return get_multi_timeframe_summary(pair=pair)
+    except MarketDataValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/technical/matrix")
+def technical_matrix(pair: str = Query(default="EURUSD")) -> dict[str, Any]:
+    try:
+        return get_technical_matrix(pair=pair)
     except MarketDataValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
