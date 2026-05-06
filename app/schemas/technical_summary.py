@@ -24,6 +24,11 @@ class TechnicalSummaryResponse(BaseModel):
     current_price: Optional[float] = None
     calculated_timestamp: str
     latest_close: Optional[float]
+    entry: Optional[float] = None
+    stop_loss: Optional[float] = None
+    take_profit_1: Optional[float] = None
+    take_profit_2: Optional[float] = None
+    risk_reward: Optional[str] = None
     moving_average_summary: str
     indicator_summary: str
     overall_summary: str

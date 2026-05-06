@@ -5,20 +5,31 @@ from typing import Any
 from app.services.timeframe_roles import TIMEFRAME_ROLES
 
 
-def build_final_trade_decision(signal: dict[str, Any], mtf_signals: dict[str, dict[str, Any]] | None = None, primary_timeframe: str = "1h") -> dict[str, Any]:
-    mtf = mtf_signals or {}
-    primary_signal = mtf.get("1h") or mtf.get("H1") or signal
-    direction = str(primary_signal.get("direction") or signal.get("direction") or "").upper()
-    confidence = float(primary_signal.get("confidence") or primary_signal.get("primary_signal_confidence") or 0)
-    qa = str(primary_signal.get("qa_status") or primary_signal.get("primary_signal_qa_status") or "").upper()
-    price_source = str(primary_signal.get("price_source") or primary_signal.get("tradability", {}).get("price_source") or signal.get("price_source") or signal.get("tradability", {}).get("price_source") or "").upper()
-    spread = str(primary_signal.get("spread_status") or primary_signal.get("tradability", {}).get("spread_status") or signal.get("spread_status") or signal.get("tradability", {}).get("spread_status") or "").upper()
-    reconciliation = str(primary_signal.get("price_reconciliation_status") or primary_signal.get("tradability", {}).get("price_reconciliation_status") or signal.get("price_reconciliation_status") or signal.get("tradability", {}).get("price_reconciliation_status") or "").upper()
-    broker_tick = bool(primary_signal.get("broker_tick", signal.get("broker_tick", primary_signal.get("tradability", {}).get("broker_tick", signal.get("tradability", {}).get("broker_tick", False)))))
-    publish_eligible = bool(primary_signal.get("publish_eligible", signal.get("publish_eligible", False)))
-    late = bool(primary_signal.get("late_entry_warning", signal.get("late_entry_warning", False)))
-    severe = bool(primary_signal.get("severe_conflict", signal.get("severe_conflict", False)))
-    plan_valid = all(_level(primary_signal, key) for key in ("entry", "stop_loss", "take_profit_1")) or bool(primary_signal.get("tradability") or signal.get("tradability"))
+def build_final_trade_decision(
+    signal: dict[str, Any],
+    mtf_signals: dict[str, dict[str, Any]] | None = None,
+    primary_timeframe: str = "1h",
+    allow_unavailable_mtf_confirmation: bool = False,
+) -> dict[str, Any]:
+    mtf = {_tf_key(k): canonical_trade_signal(v) for k, v in (mtf_signals or {}).items()}
+    base_signal = canonical_trade_signal(signal)
+    primary_candidate = base_signal if _tf_key(base_signal.get("timeframe")) == _tf_key(primary_timeframe) else (mtf.get("1h") or mtf.get("H1") or base_signal)
+    primary_signal = canonical_trade_signal(primary_candidate)
+    if not primary_signal.get("entry") and base_signal.get("entry"):
+        primary_signal.update({k: base_signal.get(k) for k in ("entry", "stop_loss", "take_profit_1", "take_profit_2", "risk_reward")})
+    direction = str(primary_signal.get("direction") or base_signal.get("direction") or "").upper()
+    confidence = float(primary_signal.get("confidence") or 0)
+    qa = str(primary_signal.get("qa_status") or "").upper()
+    price_source = str(primary_signal.get("price_source") or primary_signal.get("quote_status") or "").upper()
+    quote_status = str(primary_signal.get("quote_status") or primary_signal.get("price_source") or "").upper()
+    quote_fresh = bool(primary_signal.get("quote_fresh", True))
+    spread = str(primary_signal.get("spread_status") or "").upper()
+    reconciliation = str(primary_signal.get("price_reconciliation_status") or "").upper()
+    broker_tick = bool(primary_signal.get("broker_tick"))
+    publish_eligible = bool(primary_signal.get("publish_eligible", False))
+    late = bool(primary_signal.get("late_entry_warning", False))
+    severe = bool(primary_signal.get("severe_conflict", False))
+    plan_valid = all(_level(primary_signal, key) for key in ("entry", "stop_loss", "take_profit_1"))
 
     blocking = []
     risks = []
@@ -27,7 +38,7 @@ def build_final_trade_decision(signal: dict[str, Any], mtf_signals: dict[str, di
         blocking.append("Signal is neutral or no-trade.")
     if not plan_valid:
         blocking.append("Execution plan is incomplete.")
-    if not broker_tick or price_source != "BROKER_LIVE":
+    if not broker_tick or price_source != "BROKER_LIVE" or quote_status != "BROKER_LIVE" or not quote_fresh:
         blocking.append("Broker live quote is unavailable.")
     if spread and spread != "NORMAL":
         blocking.append(f"Spread status is {spread}.")
@@ -50,12 +61,15 @@ def build_final_trade_decision(signal: dict[str, Any], mtf_signals: dict[str, di
     h4_opposes = h4_alignment == "opposing"
     d1_opposes = d1_alignment == "opposing"
     m15_opposes = m15_alignment == "opposing"
+    mtf_unavailable = h4_alignment == "unavailable" or m15_alignment == "unavailable"
     if h4_opposes:
         blocking.append("4h bias opposes the primary signal.")
     if d1_opposes:
         blocking.append("1d context opposes the primary signal.")
     if m15_opposes:
         risks.append("15m entry timeframe is not confirming yet.")
+    if mtf_unavailable:
+        risks.append("MTF confirmation data is unavailable.")
 
     alignment = _alignment_score(direction, [mtf.get("15m"), primary_signal, mtf.get("4h"), mtf.get("1d")])
     if direction in {"BUY", "SELL"}:
@@ -65,14 +79,16 @@ def build_final_trade_decision(signal: dict[str, Any], mtf_signals: dict[str, di
 
     if direction not in {"BUY", "SELL"} or not plan_valid:
         verdict = "NO_TRADE"
-    elif not broker_tick or price_source != "BROKER_LIVE" or spread not in {"", "NORMAL"} or reconciliation not in {"", "PASS"}:
+    elif not broker_tick or price_source != "BROKER_LIVE" or quote_status != "BROKER_LIVE" or not quote_fresh or spread not in {"", "NORMAL", "ACCEPTABLE"} or reconciliation not in {"", "PASS"}:
         verdict = "BROKER_BLOCKED"
     elif late:
         verdict = "LATE_ENTRY"
     elif severe or h4_opposes or d1_opposes:
         verdict = "MTF_CONFLICT"
-    elif confidence >= 80 and qa == "PASS" and publish_eligible and not m15_opposes:
+    elif confidence >= 80 and qa == "PASS" and publish_eligible and not m15_opposes and (not mtf_unavailable or allow_unavailable_mtf_confirmation):
         verdict = "TRADE_READY"
+    elif m15_opposes:
+        verdict = "WAIT_FOR_ENTRY"
     elif confidence >= 70 or qa == "PASS":
         verdict = "MANUAL_REVIEW"
     else:
@@ -98,6 +114,67 @@ def build_final_trade_decision(signal: dict[str, Any], mtf_signals: dict[str, di
         "is_trade_ready": verdict == "TRADE_READY",
         "is_demo_executable": verdict == "TRADE_READY" and broker_tick,
     }
+
+
+def canonical_trade_signal(signal: dict[str, Any] | None) -> dict[str, Any]:
+    raw = signal or {}
+    tradability = raw.get("tradability") if isinstance(raw.get("tradability"), dict) else {}
+    price = raw.get("price") if isinstance(raw.get("price"), dict) else {}
+    levels = raw.get("trade_levels") if isinstance(raw.get("trade_levels"), dict) else {}
+    summary = str(raw.get("overall_summary") or raw.get("summary") or raw.get("signal_strength") or "").upper()
+    direction = str(raw.get("direction") or _direction_from_summary(summary) or "").upper()
+    return {
+        "pair": raw.get("pair") or raw.get("symbol"),
+        "timeframe": raw.get("timeframe") or "1h",
+        "direction": direction,
+        "confidence": _number(raw.get("confidence", raw.get("primary_signal_confidence", 0))),
+        "qa_status": raw.get("qa_status") or raw.get("primary_signal_qa_status") or "REVIEW",
+        "publish_eligible": bool(raw.get("publish_eligible", False)),
+        "status": raw.get("status"),
+        "entry": _first_number(raw.get("entry"), levels.get("entry"), price.get("entry"), raw.get("latest_close")),
+        "stop_loss": _first_number(raw.get("stop_loss"), raw.get("suggested_sl"), levels.get("stop_loss"), price.get("stop_loss")),
+        "take_profit_1": _first_number(raw.get("take_profit_1"), raw.get("take_profit"), levels.get("take_profit_1"), price.get("take_profit_1")),
+        "take_profit_2": _first_number(raw.get("take_profit_2"), levels.get("take_profit_2"), price.get("take_profit_2")),
+        "risk_reward": raw.get("risk_reward") or raw.get("rr") or levels.get("risk_reward"),
+        "broker_tick": bool(raw.get("broker_tick", tradability.get("broker_tick", False))),
+        "price_source": raw.get("price_source") or tradability.get("price_source"),
+        "quote_status": raw.get("quote_status") or raw.get("price_source") or tradability.get("price_source"),
+        "quote_fresh": bool(raw.get("quote_fresh", True)),
+        "spread_status": raw.get("spread_status") or tradability.get("spread_status"),
+        "price_reconciliation_status": raw.get("price_reconciliation_status") or tradability.get("price_reconciliation_status"),
+        "severe_conflict": bool(raw.get("severe_conflict", False)),
+        "late_entry_warning": bool(raw.get("late_entry_warning", False)),
+        "conflict_count": int(raw.get("conflict_count", 0) or 0),
+        "data_available": bool(raw.get("data_available", True)),
+    }
+
+
+def _direction_from_summary(summary: str) -> str:
+    if "BUY" in summary:
+        return "BUY"
+    if "SELL" in summary:
+        return "SELL"
+    return "NEUTRAL"
+
+
+def _tf_key(tf: str) -> str:
+    value = str(tf or "").lower()
+    return {"h1": "1h", "m15": "15m", "h4": "4h", "d1": "1d"}.get(value, value)
+
+
+def _first_number(*values):
+    for value in values:
+        number = _number(value)
+        if number:
+            return number
+    return None
+
+
+def _number(value) -> float:
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _level(signal: dict[str, Any], key: str) -> bool:

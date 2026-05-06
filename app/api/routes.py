@@ -52,7 +52,7 @@ from app.services.telegram_service import TelegramPublishError, send_signal_to_t
 from app.services.technical_summary_service import get_multi_timeframe_summary, get_technical_summary
 from app.services.technical_matrix_service import get_technical_matrix
 from app.services.cache_service import ENDPOINT_TTLS, signal_engine_cache, with_cache_metadata
-from app.services.final_decision_service import build_final_trade_decision
+from app.services.final_decision_service import build_final_trade_decision, canonical_trade_signal
 from app.services.timeframe_roles import TIMEFRAME_ROLES, timeframe_role
 
 router = APIRouter()
@@ -239,20 +239,77 @@ def scanner(
                 record_signals_history(get_signals(timeframe=timeframe))
             except Exception:
                 pass
-        decisions = {
-            f"{item.get('pair')}:{timeframe}": build_final_trade_decision(item, primary_timeframe=timeframe)
-            for item in payload.get("opportunities", [])
-        }
-        payload["opportunities"] = [
-            {**item, "final_decision": decisions.get(f"{item.get('pair')}:{timeframe}")}
-            for item in payload.get("opportunities", [])
-        ]
+        canonical_by_pair = _canonical_signal_map(timeframe)
+        enriched_items = []
+        decisions = {}
+        for item in payload.get("opportunities", []):
+            enriched = _enrich_scanner_item_for_decision(item, canonical_by_pair.get(str(item.get("pair") or "").upper()))
+            mtf = _matrix_mtf_for_pair(enriched.get("pair"))
+            decision = build_final_trade_decision(enriched, mtf_signals=mtf, primary_timeframe=timeframe)
+            key = f"{enriched.get('pair')}:{timeframe}"
+            decisions[key] = decision
+            enriched_items.append({
+                **enriched,
+                "final_decision": decision,
+                "mtf_confirmation": decision.get("mtf_confirmation"),
+                "timeframe_roles": decision.get("timeframe_roles", dict(TIMEFRAME_ROLES)),
+                "decision_source": "canonical_enriched" if canonical_by_pair.get(str(item.get("pair") or "").upper()) else "scanner",
+                "decision_cache_age_seconds": meta.get("cache_age_seconds"),
+            })
+        payload["opportunities"] = enriched_items
         payload["final_decisions"] = decisions
         payload["timeframe_role"] = timeframe_role(timeframe)
         payload["timeframe_roles"] = dict(TIMEFRAME_ROLES)
         return with_cache_metadata(payload, meta)
     except (MarketDataValidationError, ScannerValidationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _canonical_signal_map(timeframe: str) -> dict[str, dict[str, Any]]:
+    try:
+        return {str(sig.get("pair") or "").upper(): sig for sig in get_signals(timeframe=timeframe)}
+    except Exception:
+        return {}
+
+
+def _enrich_scanner_item_for_decision(item: dict[str, Any], canonical: dict[str, Any] | None) -> dict[str, Any]:
+    out = dict(item or {})
+    if canonical:
+        for key in ("entry", "stop_loss", "take_profit_1", "take_profit_2", "risk_reward"):
+            if out.get(key) in (None, "", 0, 0.0):
+                out[key] = canonical.get(key)
+    return out
+
+
+def _matrix_mtf_for_pair(pair: str | None) -> dict[str, dict[str, Any]]:
+    if not pair:
+        return {}
+    try:
+        matrix = get_technical_matrix(pair=pair)
+    except Exception:
+        return {}
+    rows = {}
+    for row in matrix.get("matrix", []):
+        tf = row.get("timeframe")
+        if tf not in {"15m", "1h", "4h", "1d"}:
+            continue
+        rows[tf] = {
+            **canonical_trade_signal(row),
+            "pair": pair,
+            "timeframe": tf,
+            "direction": _direction_from_matrix_summary(row.get("summary")),
+            "data_available": row.get("data_available", False),
+        }
+    return rows
+
+
+def _direction_from_matrix_summary(summary: str | None) -> str:
+    text = str(summary or "").upper()
+    if "BUY" in text:
+        return "BUY"
+    if "SELL" in text:
+        return "SELL"
+    return "NEUTRAL"
 
 
 @router.post("/copilot/ask", response_model=CopilotAskResponse)

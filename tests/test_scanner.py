@@ -107,6 +107,11 @@ def test_scanner_endpoint_returns_ranked_opportunities() -> None:
         "confidence",
         "signal_strength",
         "price",
+        "entry",
+        "stop_loss",
+        "take_profit_1",
+        "take_profit_2",
+        "risk_reward",
         "risk_level",
         "status",
         "confidence_band",
@@ -132,6 +137,10 @@ def test_scanner_endpoint_returns_ranked_opportunities() -> None:
         "quality_grade",
         "data_available",
         "final_decision",
+        "mtf_confirmation",
+        "timeframe_roles",
+        "decision_source",
+        "decision_cache_age_seconds",
     }
     assert item["qa_status"] in {"PASS", "REVIEW", "FAIL"}
     assert item["confidence_band"] in {"INSTITUTIONAL_GRADE", "HIGH_CONVICTION", "MODERATE", "LOW", "AVOID"}

@@ -15,6 +15,11 @@ class ScannerItem(BaseModel):
     confidence: int
     signal_strength: str
     price: Optional[float]
+    entry: Optional[float] = None
+    stop_loss: Optional[float] = None
+    take_profit_1: Optional[float] = None
+    take_profit_2: Optional[float] = None
+    risk_reward: Optional[str] = None
     risk_level: str
     status: str
     confidence_band: str
@@ -40,6 +45,10 @@ class ScannerItem(BaseModel):
     quality_grade: str
     data_available: bool = True
     final_decision: Optional[Dict[str, Any]] = None
+    mtf_confirmation: Optional[Dict[str, Any]] = None
+    timeframe_roles: Optional[Dict[str, str]] = None
+    decision_source: Optional[str] = None
+    decision_cache_age_seconds: Optional[float] = None
 
 
 class ScannerResponse(BaseModel):
