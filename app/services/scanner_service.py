@@ -6,6 +6,7 @@ from app.services.market_data_service import get_supported_pairs
 from app.services import signal_quality_service as quality
 from app.services.signal_history_service import record_signals_history
 from app.services.signal_service import DIRECTION_BUY, DIRECTION_SELL, get_signal
+from app.services.timeframe_roles import TIMEFRAME_ROLES, add_timeframe_role, timeframe_role
 
 
 VALID_SCANNER_DIRECTIONS = (DIRECTION_BUY, DIRECTION_SELL)
@@ -44,6 +45,11 @@ def scan_market(
 
     return {
         "timeframe": timeframe,
+        "timeframe_role": timeframe_role(timeframe),
+        "primary_setup_timeframe": TIMEFRAME_ROLES["primary_setup"],
+        "bias_timeframe": TIMEFRAME_ROLES["bias_filter"],
+        "entry_confirmation_timeframe": TIMEFRAME_ROLES["entry_confirmation"],
+        "timeframe_roles": dict(TIMEFRAME_ROLES),
         "direction": normalized_direction,
         "min_confidence": min_confidence,
         "count": len(opportunities),
@@ -56,7 +62,7 @@ def _get_timeframe_signals(timeframe: str) -> list[dict[str, Any]]:
 
 
 def _scanner_item(signal: dict[str, Any]) -> dict[str, Any]:
-    return {
+    return add_timeframe_role({
         "pair": signal["pair"],
         "direction": signal["direction"],
         "confidence": signal["confidence"],
@@ -86,7 +92,7 @@ def _scanner_item(signal: dict[str, Any]) -> dict[str, Any]:
         "quote_status": signal.get("quote_status"),
         "quality_grade": signal.get("quality_grade", "D"),
         "data_available": bool(signal.get("data_available", True)),
-    }
+    }, signal.get("timeframe"))
 
 
 def _matches_filters(

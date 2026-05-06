@@ -14,6 +14,12 @@ class TechnicalSummaryReasons(BaseModel):
 class TechnicalSummaryResponse(BaseModel):
     pair: str
     timeframe: str
+    timeframe_role: Optional[str] = None
+    primary_setup_timeframe: Optional[str] = None
+    bias_timeframe: Optional[str] = None
+    entry_confirmation_timeframe: Optional[str] = None
+    timeframe_roles: Optional[Dict[str, str]] = None
+    data_available: Optional[bool] = True
     primary_timeframe: Optional[str] = None
     current_price: Optional[float] = None
     calculated_timestamp: str
@@ -52,6 +58,8 @@ class TechnicalSummaryResponse(BaseModel):
     next_confirmation_to_watch: Optional[str] = None
     tradability: Dict[str, Any] = Field(default_factory=dict)
     final_decision: Optional[Dict[str, Any]] = None
+    partial: Optional[bool] = None
+    warnings: List[Dict[str, Any]] = Field(default_factory=list)
     source: Optional[str] = None
     cache_age_seconds: Optional[float] = None
     last_refreshed_at: Optional[str] = None
@@ -62,6 +70,9 @@ class TechnicalSummaryResponse(BaseModel):
 
 class MultiTimeframeTechnicalSummaryRow(BaseModel):
     timeframe: str
+    timeframe_role: Optional[str] = None
+    data_available: Optional[bool] = True
+    status: Optional[str] = None
     overall_summary: str
     moving_average_summary: str
     indicator_summary: str
@@ -88,3 +99,5 @@ class MultiTimeframeTechnicalSummaryResponse(BaseModel):
     pair: str
     rows: List[MultiTimeframeTechnicalSummaryRow]
     multi_timeframe_bias: str
+    partial: Optional[bool] = None
+    warnings: List[Dict[str, Any]] = Field(default_factory=list)

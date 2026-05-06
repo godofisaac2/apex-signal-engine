@@ -9,6 +9,10 @@ class SignalResponse(BaseModel):
     signal_id: str
     pair: str
     timeframe: str
+    timeframe_role: Optional[str] = None
+    primary_setup_timeframe: Optional[str] = None
+    bias_timeframe: Optional[str] = None
+    entry_confirmation_timeframe: Optional[str] = None
     price: Optional[float]
     direction: str
     signal_strength: str
@@ -58,12 +62,14 @@ class SignalResponse(BaseModel):
     quote_status: Optional[str] = None
     quote_reason: Optional[str] = None
     quote_error_type: Optional[str] = None
+    final_decision: Optional[Dict[str, Any]] = None
 
 
 class SignalsResponse(BaseModel):
     count: int
     signals: List[SignalResponse]
     final_decisions: Optional[Dict[str, Dict[str, Any]]] = None
+    timeframe_roles: Optional[Dict[str, str]] = None
     source: Optional[str] = None
     cache_age_seconds: Optional[float] = None
     last_refreshed_at: Optional[str] = None

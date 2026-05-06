@@ -9,6 +9,7 @@ from app.services.market_data_service import MIN_CANDLES_PER_SERIES, SUPPORTED_T
 from app.services import signal_quality_service as quality
 from app.services.signal_tradability_service import assess_signal_tradability
 from app.services.final_decision_service import build_final_trade_decision
+from app.services.timeframe_roles import TIMEFRAME_ROLES, add_timeframe_role, timeframe_role
 
 
 SUMMARY_STRONG_BUY = "STRONG_BUY"
@@ -29,10 +30,12 @@ SUMMARY_VALUES = (
 def get_technical_summary(pair: str, timeframe: str) -> dict[str, Any]:
     primary = _get_single_timeframe_summary(pair=pair, timeframe=timeframe)
     decision = get_multi_timeframe_decision(pair=pair, primary_timeframe=timeframe, primary_summary=primary)
+    mtf_signals = {row["timeframe"]: row for row in decision.get("timeframe_breakdown", [])}
     return {
-        **primary,
+        **add_timeframe_role(primary, timeframe),
         **decision,
-        "final_decision": build_final_trade_decision({**primary, **decision, **decision.get("tradability", {})}, primary_timeframe=timeframe),
+        "timeframe_roles": dict(TIMEFRAME_ROLES),
+        "final_decision": build_final_trade_decision({**primary, **decision, **decision.get("tradability", {})}, mtf_signals=mtf_signals, primary_timeframe="1h"),
     }
 
 
@@ -64,6 +67,11 @@ def _get_single_timeframe_summary(pair: str, timeframe: str) -> dict[str, Any]:
     return {
         "pair": pair.upper(),
         "timeframe": timeframe,
+        "timeframe_role": timeframe_role(timeframe),
+        "primary_setup_timeframe": TIMEFRAME_ROLES["primary_setup"],
+        "bias_timeframe": TIMEFRAME_ROLES["bias_filter"],
+        "entry_confirmation_timeframe": TIMEFRAME_ROLES["entry_confirmation"],
+        "data_available": True,
         "calculated_timestamp": indicators["calculated_timestamp"],
         "latest_close": indicators["latest_close"],
         "primary_signal_confidence": quality_profile["confidence"],
@@ -80,7 +88,7 @@ def _get_single_timeframe_summary(pair: str, timeframe: str) -> dict[str, Any]:
 
 
 def get_multi_timeframe_summary(pair: str) -> dict[str, Any]:
-    summaries = {timeframe: _get_single_timeframe_summary(pair=pair, timeframe=timeframe) for timeframe in SUPPORTED_TIMEFRAMES}
+    summaries, warnings = _safe_timeframe_summaries(pair)
     rows = []
     for timeframe, summary in summaries.items():
         row = _timeframe_breakdown_row(timeframe, summary)
@@ -97,6 +105,8 @@ def get_multi_timeframe_summary(pair: str) -> dict[str, Any]:
         "pair": pair.upper(),
         "rows": rows,
         "multi_timeframe_bias": _multi_timeframe_bias(rows),
+        "partial": bool(warnings),
+        "warnings": warnings,
     }
 
 
@@ -105,10 +115,11 @@ def get_multi_timeframe_decision(
     primary_timeframe: str = "1h",
     primary_summary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    summaries = {timeframe: _get_single_timeframe_summary(pair=pair, timeframe=timeframe) for timeframe in SUPPORTED_TIMEFRAMES}
+    summaries, warnings = _safe_timeframe_summaries(pair)
     if primary_summary is not None:
         summaries[primary_timeframe] = primary_summary
-    return build_multi_timeframe_decision(pair=pair, primary_timeframe=primary_timeframe, summaries=summaries)
+        warnings = [w for w in warnings if w.get("timeframe") != primary_timeframe]
+    return build_multi_timeframe_decision(pair=pair, primary_timeframe=primary_timeframe, summaries=summaries, warnings=warnings)
 
 
 def build_multi_timeframe_decision(
@@ -116,6 +127,7 @@ def build_multi_timeframe_decision(
     primary_timeframe: str,
     summaries: dict[str, dict[str, Any]],
     tradability: dict[str, Any] | None = None,
+    warnings: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     ordered = [timeframe for timeframe in SUPPORTED_TIMEFRAMES if timeframe in summaries]
     primary = summaries[primary_timeframe]
@@ -182,6 +194,67 @@ def build_multi_timeframe_decision(
         "key_risks": key_risks,
         "next_confirmation_to_watch": _next_confirmation(primary_direction, decision),
         "tradability": tradability,
+        "timeframe_roles": dict(TIMEFRAME_ROLES),
+        "partial": bool(warnings),
+        "warnings": warnings or [],
+    }
+
+
+def _safe_timeframe_summaries(pair: str) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    summaries: dict[str, dict[str, Any]] = {}
+    warnings: list[dict[str, Any]] = []
+    for timeframe in SUPPORTED_TIMEFRAMES:
+        try:
+            summaries[timeframe] = _get_single_timeframe_summary(pair=pair, timeframe=timeframe)
+        except Exception as exc:
+            summaries[timeframe] = _unavailable_timeframe_summary(pair=pair, timeframe=timeframe, error=str(exc))
+            warnings.append({
+                "timeframe": timeframe,
+                "status": "DATA_UNAVAILABLE",
+                "message": f"{timeframe} context unavailable, showing partial multi-timeframe analysis.",
+            })
+    return summaries, warnings
+
+
+def _unavailable_timeframe_summary(pair: str, timeframe: str, error: str) -> dict[str, Any]:
+    return {
+        "pair": pair.upper(),
+        "timeframe": timeframe,
+        "timeframe_role": timeframe_role(timeframe),
+        "primary_setup_timeframe": TIMEFRAME_ROLES["primary_setup"],
+        "bias_timeframe": TIMEFRAME_ROLES["bias_filter"],
+        "entry_confirmation_timeframe": TIMEFRAME_ROLES["entry_confirmation"],
+        "data_available": False,
+        "status": "DATA_UNAVAILABLE",
+        "calculated_timestamp": "",
+        "latest_close": None,
+        "primary_signal_confidence": 0,
+        "primary_signal_qa_status": "FAIL",
+        "confidence_band": "AVOID",
+        "conflict_count": 0,
+        "severe_conflict": False,
+        "late_entry_warning": False,
+        "publish_blockers": [f"{timeframe} data unavailable: {error}"],
+        "publish_eligible": False,
+        "quality_grade": "D",
+        "moving_average_summary": SUMMARY_NEUTRAL,
+        "indicator_summary": SUMMARY_NEUTRAL,
+        "overall_summary": SUMMARY_NEUTRAL,
+        "score": 0,
+        "confidence": 0,
+        "scoring_breakdown": {
+            "trend_score": 0,
+            "moving_average_score": 0,
+            "indicator_score": 0,
+            "momentum_score": 0,
+            "volatility_quality_score": 0,
+            "combined_score": 0,
+        },
+        "reasons": {
+            "moving_average": [f"{timeframe} data unavailable."],
+            "indicators": [f"{timeframe} data unavailable."],
+            "overall": [f"{timeframe} data unavailable: {error}"],
+        },
     }
 
 
@@ -470,6 +543,9 @@ def _timeframe_breakdown_row(timeframe: str, summary: dict[str, Any]) -> dict[st
     qa_status = summary.get("primary_signal_qa_status", fallback_profile["qa_status"])
     return {
         "timeframe": timeframe,
+        "timeframe_role": timeframe_role(timeframe),
+        "data_available": bool(summary.get("data_available", True)),
+        "status": summary.get("status", "OK" if summary.get("data_available", True) else "DATA_UNAVAILABLE"),
         "direction": _direction_from_summary(summary["overall_summary"]),
         "bias": _bias_from_summary(summary["overall_summary"]),
         "confidence": confidence,

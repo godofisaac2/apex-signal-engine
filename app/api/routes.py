@@ -52,6 +52,7 @@ from app.services.telegram_service import TelegramPublishError, send_signal_to_t
 from app.services.technical_summary_service import get_multi_timeframe_summary, get_technical_summary
 from app.services.cache_service import ENDPOINT_TTLS, signal_engine_cache, with_cache_metadata
 from app.services.final_decision_service import build_final_trade_decision
+from app.services.timeframe_roles import TIMEFRAME_ROLES, timeframe_role
 
 router = APIRouter()
 
@@ -184,10 +185,13 @@ def signals(
     except MarketDataValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     record_signals_history(signal_data)
+    decisions = {s["signal_id"]: build_final_trade_decision(s, primary_timeframe=s.get("timeframe", timeframe or "1h")) for s in signal_data}
+    signal_data = [{**s, "final_decision": decisions.get(s["signal_id"])} for s in signal_data]
     return {
         "count": len(signal_data),
         "signals": signal_data,
-        "final_decisions": {s["signal_id"]: build_final_trade_decision(s, primary_timeframe=s.get("timeframe", timeframe or "1h")) for s in signal_data},
+        "final_decisions": decisions,
+        "timeframe_roles": dict(TIMEFRAME_ROLES),
         **{k: meta.get(k) for k in ("source", "cache_age_seconds", "last_refreshed_at", "stale", "cache_status", "warning") if k in meta},
     }
 
@@ -226,10 +230,17 @@ def scanner(
                 record_signals_history(get_signals(timeframe=timeframe))
             except Exception:
                 pass
-        payload["final_decisions"] = {
+        decisions = {
             f"{item.get('pair')}:{timeframe}": build_final_trade_decision(item, primary_timeframe=timeframe)
             for item in payload.get("opportunities", [])
         }
+        payload["opportunities"] = [
+            {**item, "final_decision": decisions.get(f"{item.get('pair')}:{timeframe}")}
+            for item in payload.get("opportunities", [])
+        ]
+        payload["final_decisions"] = decisions
+        payload["timeframe_role"] = timeframe_role(timeframe)
+        payload["timeframe_roles"] = dict(TIMEFRAME_ROLES)
         return with_cache_metadata(payload, meta)
     except (MarketDataValidationError, ScannerValidationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

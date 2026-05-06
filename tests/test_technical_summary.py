@@ -11,6 +11,7 @@ from app.services.technical_summary_service import (
     SUMMARY_STRONG_SELL,
     build_multi_timeframe_decision,
     classify_technical_summary,
+    get_multi_timeframe_summary,
 )
 
 
@@ -294,3 +295,47 @@ def test_weak_noisy_setup_returns_wait() -> None:
     assert decision["decision"] == "WAIT"
     assert decision["lower_timeframe_bias"] == "Neutral"
     assert decision["higher_timeframe_bias"] == "Neutral"
+
+
+def test_technical_summary_returns_partial_response_when_d1_fails(monkeypatch) -> None:
+    from app.services import technical_summary_service as svc
+
+    def fake_single(pair: str, timeframe: str) -> dict:
+        if timeframe == "1d":
+            raise RuntimeError("D1 timeout")
+        return _summary(SUMMARY_BUY if timeframe == "1h" else SUMMARY_NEUTRAL, confidence=82)
+
+    monkeypatch.setattr(svc, "_get_single_timeframe_summary", fake_single)
+
+    payload = get_multi_timeframe_summary("EURUSD")
+
+    assert payload["partial"] is True
+    d1 = next(row for row in payload["rows"] if row["timeframe"] == "1d")
+    assert d1["status"] == "DATA_UNAVAILABLE"
+    assert d1["data_available"] is False
+    assert d1["timeframe_role"] == "macro_context"
+    assert any("1d context unavailable" in warning["message"] for warning in payload["warnings"])
+
+
+def test_partial_technical_summary_frontend_safe_payload_has_critical_fields(monkeypatch) -> None:
+    from app.services import technical_summary_service as svc
+    from app.services.cache_service import signal_engine_cache
+
+    def fake_single(pair: str, timeframe: str) -> dict:
+        if timeframe == "1d":
+            raise RuntimeError("D1 timeout")
+        return _summary(SUMMARY_STRONG_BUY if timeframe == "1h" else SUMMARY_NEUTRAL, confidence=84)
+
+    monkeypatch.setattr(svc, "_get_single_timeframe_summary", fake_single)
+    signal_engine_cache.clear()
+
+    payload = client.get("/api/v1/technical-summary/EURUSD?timeframe=1h").json()
+    signal_engine_cache.clear()
+
+    assert payload["partial"] is True
+    assert payload["timeframe_roles"]["primary_setup"] == "1h"
+    assert payload["final_decision"]["timeframe_roles"]["bias_filter"] == "4h"
+    assert {row["timeframe"] for row in payload["timeframe_breakdown"]} == set(SUPPORTED_TIMEFRAMES)
+    for row in payload["timeframe_breakdown"]:
+        for field in ("timeframe", "timeframe_role", "status", "data_available", "direction", "confidence", "qa_status"):
+            assert field in row

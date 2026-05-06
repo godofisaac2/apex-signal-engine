@@ -11,6 +11,7 @@ from app.services.indicator_service import calculate_indicators
 from app.services.market_data_service import MIN_CANDLES_PER_SERIES, SUPPORTED_TIMEFRAMES, get_candles, get_supported_pairs
 from app.services import signal_quality_service as quality
 from app.services.signal_tradability_service import assess_signal_tradability
+from app.services.timeframe_roles import TIMEFRAME_ROLES, add_timeframe_role
 from app.services.technical_summary_service import (
     SUMMARY_BUY,
     SUMMARY_NEUTRAL,
@@ -101,7 +102,7 @@ def get_signal(
 def build_data_unavailable_signal(pair: str, timeframe: str, error: str) -> dict[str, Any]:
     normalized_pair = pair.replace("/", "").replace("_", "").upper()
     reason = f"Candle data unavailable from Apex provider: {error}"
-    return {
+    return add_timeframe_role({
         "signal_id": f"{normalized_pair}-{timeframe}-DATA_UNAVAILABLE",
         "pair": normalized_pair,
         "timeframe": timeframe,
@@ -163,7 +164,7 @@ def build_data_unavailable_signal(pair: str, timeframe: str, error: str) -> dict
         "quote_reason": None,
         "quote_error_type": None,
         "data_available": False,
-    }
+    }, timeframe)
 
 
 def build_signal(
@@ -208,7 +209,7 @@ def build_signal(
     warnings = _build_warnings(status, overall_summary, confidence, indicators, trade_levels)
     warnings.extend(quality_profile["warnings"])
 
-    signal = {
+    signal = add_timeframe_role({
         "signal_id": _build_signal_id(pair, timeframe, indicators["calculated_timestamp"]),
         "pair": pair,
         "timeframe": timeframe,
@@ -237,7 +238,7 @@ def build_signal(
         "warnings": _unique_messages(warnings),
         **tradability,
         "data_available": True,
-    }
+    }, timeframe)
     return signal
 
 

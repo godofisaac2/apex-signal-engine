@@ -7,6 +7,10 @@ from pydantic import BaseModel
 
 class ScannerItem(BaseModel):
     pair: str
+    timeframe_role: Optional[str] = None
+    primary_setup_timeframe: Optional[str] = None
+    bias_timeframe: Optional[str] = None
+    entry_confirmation_timeframe: Optional[str] = None
     direction: str
     confidence: int
     signal_strength: str
@@ -35,10 +39,16 @@ class ScannerItem(BaseModel):
     quote_status: Optional[str] = None
     quality_grade: str
     data_available: bool = True
+    final_decision: Optional[Dict[str, Any]] = None
 
 
 class ScannerResponse(BaseModel):
     timeframe: str
+    timeframe_role: Optional[str] = None
+    primary_setup_timeframe: Optional[str] = None
+    bias_timeframe: Optional[str] = None
+    entry_confirmation_timeframe: Optional[str] = None
+    timeframe_roles: Optional[Dict[str, str]] = None
     direction: Optional[str]
     min_confidence: Optional[int]
     count: int

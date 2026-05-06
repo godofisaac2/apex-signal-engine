@@ -99,6 +99,10 @@ def test_scanner_endpoint_returns_ranked_opportunities() -> None:
     item = payload["opportunities"][0]
     assert set(item.keys()) == {
         "pair",
+        "timeframe_role",
+        "primary_setup_timeframe",
+        "bias_timeframe",
+        "entry_confirmation_timeframe",
         "direction",
         "confidence",
         "signal_strength",
@@ -127,6 +131,7 @@ def test_scanner_endpoint_returns_ranked_opportunities() -> None:
         "quote_status",
         "quality_grade",
         "data_available",
+        "final_decision",
     }
     assert item["qa_status"] in {"PASS", "REVIEW", "FAIL"}
     assert item["confidence_band"] in {"INSTITUTIONAL_GRADE", "HIGH_CONVICTION", "MODERATE", "LOW", "AVOID"}
