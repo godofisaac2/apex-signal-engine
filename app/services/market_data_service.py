@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -24,6 +25,22 @@ from app.services.cache_service import candle_ttl_seconds, signal_engine_cache
 
 
 ACCEPTED_MARKET_DATA_MODES = {"mock", "csv", "live_stub", "live", "apex_http"}
+
+_TIMEFRAME_DELTAS = {
+    "5m": timedelta(minutes=5),
+    "15m": timedelta(minutes=15),
+    "1h": timedelta(hours=1),
+    "4h": timedelta(hours=4),
+    "1d": timedelta(days=1),
+}
+
+_FRESHNESS_THRESHOLDS = {
+    "5m": timedelta(minutes=20),
+    "15m": timedelta(minutes=45),
+    "1h": timedelta(hours=3),
+    "4h": timedelta(hours=10),
+    "1d": timedelta(hours=36),
+}
 
 
 def get_supported_pairs() -> list[str]:
@@ -58,6 +75,78 @@ def get_candles(
 def get_latest_price(pair: str, timeframe: str = "1h", mode: str | None = None) -> float:
     provider = get_market_data_provider(mode=mode)
     return provider.get_latest_price(pair=pair, timeframe=timeframe)
+
+
+def candle_freshness_status(
+    candles: list[dict[str, str | float]],
+    timeframe: str,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Return freshness metadata for the latest candle in a timeframe series."""
+    latest = candles[-1] if candles else None
+    threshold = _FRESHNESS_THRESHOLDS.get(timeframe, timedelta(hours=3))
+    if not latest:
+        return {
+            "fresh": False,
+            "stale": True,
+            "latest_candle_timestamp": None,
+            "candle_age_seconds": None,
+            "freshness_threshold_seconds": int(threshold.total_seconds()),
+            "message": "No candles available for freshness validation.",
+        }
+    parsed = parse_candle_timestamp(str(latest.get("timestamp") or ""))
+    if parsed is None:
+        return {
+            "fresh": False,
+            "stale": True,
+            "latest_candle_timestamp": latest.get("timestamp"),
+            "candle_age_seconds": None,
+            "freshness_threshold_seconds": int(threshold.total_seconds()),
+            "message": "Latest candle timestamp is invalid.",
+        }
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    age = max(0.0, (now - parsed).total_seconds())
+    stale = age > threshold.total_seconds()
+    return {
+        "fresh": not stale,
+        "stale": stale,
+        "latest_candle_timestamp": parsed.isoformat(),
+        "candle_age_seconds": round(age, 3),
+        "freshness_threshold_seconds": int(threshold.total_seconds()),
+        "message": (
+            "Latest candle is fresh."
+            if not stale
+            else f"Latest {timeframe} candle is stale: age {int(age)}s exceeds {int(threshold.total_seconds())}s."
+        ),
+    }
+
+
+def parse_candle_timestamp(value: str) -> datetime | None:
+    if not value:
+        return None
+    try:
+        normalized = value.replace("Z", "+00:00")
+        parsed = datetime.fromisoformat(normalized)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+    except ValueError:
+        return None
+
+
+def align_to_latest_closed_candle(timeframe: str, now: datetime | None = None) -> datetime:
+    """Return a current, deterministic latest candle timestamp for offline/mock mode."""
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    now = now.astimezone(timezone.utc)
+    delta = _TIMEFRAME_DELTAS.get(timeframe, timedelta(hours=1))
+    seconds = int(delta.total_seconds())
+    epoch = int(now.timestamp())
+    aligned = datetime.fromtimestamp(epoch - (epoch % seconds), tz=timezone.utc)
+    return aligned
 
 
 def get_market_data_provider(

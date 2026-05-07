@@ -88,10 +88,13 @@ def test_buy_signal_structure_and_risk_reward_calculation() -> None:
         "confidence",
         "entry",
         "stop_loss",
-        "take_profit_1",
-        "take_profit_2",
-        "risk_reward",
-        "reasons",
+            "take_profit_1",
+            "take_profit_2",
+            "risk_reward",
+            "risk_reward_tp1",
+            "risk_reward_tp2",
+            "risk_reward_target",
+            "reasons",
         "invalidation",
         "status",
         "outcome_status",
@@ -121,8 +124,17 @@ def test_buy_signal_structure_and_risk_reward_calculation() -> None:
         "severe_conflict",
         "late_entry_warning",
         "confidence_band",
-        "publish_blockers",
-    }
+            "publish_blockers",
+            "generated_at",
+            "candle_timestamp",
+            "latest_candle_timestamp",
+            "candle_age_seconds",
+            "freshness_threshold_seconds",
+            "candle_fresh",
+            "stale_analysis",
+            "analysis_fresh",
+            "data_status",
+        }
     assert signal["direction"] == DIRECTION_BUY
     assert signal["status"] == STATUS_ACTIVE
     assert signal["outcome_status"] == "OPEN"
@@ -130,7 +142,10 @@ def test_buy_signal_structure_and_risk_reward_calculation() -> None:
     assert signal["stop_loss"] == 97.0
     assert signal["take_profit_1"] == 103.0
     assert signal["take_profit_2"] == 106.0
-    assert signal["risk_reward"] == "1:2.0"
+    assert signal["risk_reward"] == "1:2"
+    assert signal["risk_reward_tp1"] == "1:1"
+    assert signal["risk_reward_tp2"] == "1:2"
+    assert signal["risk_reward_target"] == "TP2"
     assert signal["confidence"] == 85
     assert signal["quality_grade"] == "A"
     assert signal["publish_eligible"] is True
@@ -167,7 +182,7 @@ def test_sell_signal_risk_reward_calculation() -> None:
     assert signal["stop_loss"] == 103.0
     assert signal["take_profit_1"] == 97.0
     assert signal["take_profit_2"] == 94.0
-    assert signal["risk_reward"] == "1:2.0"
+    assert signal["risk_reward"] == "1:2"
 
 
 def test_neutral_signal_is_not_active_trade() -> None:

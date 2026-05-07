@@ -8,7 +8,13 @@ from app.core.config import settings
 from app.services.data_providers import ApexCandleUnavailableError, MarketDataValidationError
 from app.services.data_providers.base import normalize_pair, validate_timeframe
 from app.services.indicator_service import calculate_indicators
-from app.services.market_data_service import MIN_CANDLES_PER_SERIES, SUPPORTED_TIMEFRAMES, get_candles, get_supported_pairs
+from app.services.market_data_service import (
+    MIN_CANDLES_PER_SERIES,
+    SUPPORTED_TIMEFRAMES,
+    candle_freshness_status,
+    get_candles,
+    get_supported_pairs,
+)
 from app.services import signal_quality_service as quality
 from app.services.signal_tradability_service import assess_signal_tradability
 from app.services.timeframe_roles import TIMEFRAME_ROLES, add_timeframe_role
@@ -87,6 +93,15 @@ def get_signal(
         if str(settings.market_data_mode or "").lower() == "apex_http":
             return build_data_unavailable_signal(pair=pair, timeframe=timeframe, error=str(exc))
         raise
+    freshness = candle_freshness_status(candles, timeframe)
+    if freshness["stale"]:
+        return build_data_unavailable_signal(
+            pair=pair,
+            timeframe=timeframe,
+            error=freshness["message"],
+            stale=True,
+            freshness=freshness,
+        )
     indicators = calculate_indicators(pd.DataFrame(candles), include_dataframe=True)
     technical_summary = classify_technical_summary(indicators)
     indicators.pop("dataframe", None)
@@ -96,14 +111,23 @@ def get_signal(
         timeframe=timeframe,
         indicators=indicators,
         technical_summary=technical_summary,
+        freshness=freshness,
     )
 
 
-def build_data_unavailable_signal(pair: str, timeframe: str, error: str) -> dict[str, Any]:
+def build_data_unavailable_signal(
+    pair: str,
+    timeframe: str,
+    error: str,
+    stale: bool = False,
+    freshness: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     normalized_pair = pair.replace("/", "").replace("_", "").upper()
-    reason = f"Candle data unavailable from Apex provider: {error}"
+    freshness = freshness or {}
+    reason = f"Candle data stale: {error}" if stale else f"Candle data unavailable from Apex provider: {error}"
+    status_suffix = "DATA_STALE" if stale else "DATA_UNAVAILABLE"
     return add_timeframe_role({
-        "signal_id": f"{normalized_pair}-{timeframe}-DATA_UNAVAILABLE",
+        "signal_id": f"{normalized_pair}-{timeframe}-{status_suffix}",
         "pair": normalized_pair,
         "timeframe": timeframe,
         "price": None,
@@ -164,6 +188,15 @@ def build_data_unavailable_signal(pair: str, timeframe: str, error: str) -> dict
         "quote_reason": None,
         "quote_error_type": None,
         "data_available": False,
+        "data_status": status_suffix,
+        "generated_at": freshness.get("latest_candle_timestamp"),
+        "candle_timestamp": freshness.get("latest_candle_timestamp"),
+        "latest_candle_timestamp": freshness.get("latest_candle_timestamp"),
+        "candle_age_seconds": freshness.get("candle_age_seconds"),
+        "freshness_threshold_seconds": freshness.get("freshness_threshold_seconds"),
+        "candle_fresh": False,
+        "stale_analysis": bool(stale),
+        "analysis_fresh": False,
     }, timeframe)
 
 
@@ -172,7 +205,9 @@ def build_signal(
     timeframe: str,
     indicators: dict[str, Any],
     technical_summary: dict[str, Any],
+    freshness: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    freshness = freshness or {}
     price = indicators["latest_close"]
     atr = indicators["atr"]
     overall_summary = technical_summary["overall_summary"]
@@ -213,6 +248,15 @@ def build_signal(
         "signal_id": _build_signal_id(pair, timeframe, indicators["calculated_timestamp"]),
         "pair": pair,
         "timeframe": timeframe,
+        "generated_at": indicators["calculated_timestamp"],
+        "candle_timestamp": indicators["calculated_timestamp"],
+        "latest_candle_timestamp": indicators["calculated_timestamp"],
+        "candle_age_seconds": freshness.get("candle_age_seconds"),
+        "freshness_threshold_seconds": freshness.get("freshness_threshold_seconds"),
+        "candle_fresh": freshness.get("fresh", True),
+        "stale_analysis": freshness.get("stale", False),
+        "analysis_fresh": not freshness.get("stale", False),
+        "data_status": "LIVE_OR_RECENT",
         "price": price,
         "direction": direction,
         "signal_strength": overall_summary,
@@ -222,6 +266,9 @@ def build_signal(
         "take_profit_1": trade_levels["take_profit_1"],
         "take_profit_2": trade_levels["take_profit_2"],
         "risk_reward": trade_levels["risk_reward"],
+        "risk_reward_tp1": trade_levels.get("risk_reward_tp1"),
+        "risk_reward_tp2": trade_levels.get("risk_reward_tp2"),
+        "risk_reward_target": trade_levels.get("risk_reward_target"),
         "reasons": _flatten_reasons(technical_summary["reasons"]),
         "invalidation": _build_invalidation(direction, trade_levels["stop_loss"]),
         "status": status,
@@ -345,6 +392,8 @@ def _build_signal_id(pair: str, timeframe: str, calculated_timestamp: str) -> st
         .replace(":", "")
         .replace("+", "")
         .replace("T", "")
+        .replace(" ", "")
+        .replace(".", "")
     )
     return f"{pair}-{timeframe}-{normalized_timestamp}"
 

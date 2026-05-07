@@ -62,7 +62,8 @@ class MockMarketDataProvider:
         regime = _PAIR_REGIMES[pair]
         timeframe_profile = _TIMEFRAME_BEHAVIOR[timeframe]
         precision = 2 if pair == "XAUUSD" else 3 if pair.endswith("JPY") else 5
-        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        latest = _align_to_latest_closed_candle(timeframe)
+        start = latest - (delta * (MIN_CANDLES_PER_SERIES - 1))
 
         candles = []
         previous_close = base_price
@@ -91,3 +92,11 @@ class MockMarketDataProvider:
             previous_close = candle["close"]
 
         return candles
+
+
+def _align_to_latest_closed_candle(timeframe: str) -> datetime:
+    now = datetime.now(timezone.utc)
+    delta = _TIMEFRAME_DELTAS.get(timeframe, timedelta(hours=1))
+    seconds = int(delta.total_seconds())
+    epoch = int(now.timestamp())
+    return datetime.fromtimestamp(epoch - (epoch % seconds), tz=timezone.utc)

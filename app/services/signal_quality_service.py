@@ -333,21 +333,20 @@ def calculate_trade_levels(
         stop_loss = price - stop_distance
         take_profit_1 = price + take_profit_1_distance
         take_profit_2 = price + take_profit_2_distance
-        risk = price - stop_loss
-        reward = take_profit_2 - price
     else:
         stop_loss = price + stop_distance
         take_profit_1 = price - take_profit_1_distance
         take_profit_2 = price - take_profit_2_distance
-        risk = stop_loss - price
-        reward = price - take_profit_2
 
     return {
         "entry": round(price, precision),
         "stop_loss": round(stop_loss, precision),
         "take_profit_1": round(take_profit_1, precision),
         "take_profit_2": round(take_profit_2, precision),
-        "risk_reward": f"1:{round(reward / risk, 1)}",
+        "risk_reward": "1:2",
+        "risk_reward_tp1": "1:1",
+        "risk_reward_tp2": "1:2",
+        "risk_reward_target": "TP2",
     }
 
 

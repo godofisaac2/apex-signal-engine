@@ -21,7 +21,7 @@ def _eligible_signal(**overrides) -> dict:
         "stop_loss": 1.27022,
         "take_profit_1": 1.27254,
         "take_profit_2": 1.27370,
-        "risk_reward": "1:2.0",
+        "risk_reward": "1:2",
         "risk_level": "LOW",
         "reasons": ["Trend score: 18.", "MACD confirms bullish momentum."],
         "warnings": ["High confidence but monitor spread before entry."],
@@ -65,7 +65,7 @@ def test_telegram_message_formatter_includes_signal_details() -> None:
     assert "Stop Loss: 1.27022" in message
     assert "Take Profit 1: 1.27254" in message
     assert "Take Profit 2: 1.2737" in message
-    assert "Risk reward: 1:2.0" in message
+    assert "Risk reward: 1:2" in message
     assert "Spread status: NORMAL" in message
     assert "Key reason summary:" in message
     assert "Invalidation: Signal invalidates below stop loss." in message

@@ -20,6 +20,9 @@ class ScannerItem(BaseModel):
     take_profit_1: Optional[float] = None
     take_profit_2: Optional[float] = None
     risk_reward: Optional[str] = None
+    risk_reward_tp1: Optional[str] = None
+    risk_reward_tp2: Optional[str] = None
+    risk_reward_target: Optional[str] = None
     risk_level: str
     status: str
     confidence_band: str
@@ -42,6 +45,11 @@ class ScannerItem(BaseModel):
     quote_fresh: Optional[bool] = None
     market_open: Optional[bool] = None
     quote_status: Optional[str] = None
+    generated_at: Optional[str] = None
+    candle_timestamp: Optional[str] = None
+    candle_age_seconds: Optional[float] = None
+    stale_analysis: Optional[bool] = None
+    data_status: Optional[str] = None
     quality_grade: str
     data_available: bool = True
     final_decision: Optional[Dict[str, Any]] = None

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 from fastapi.testclient import TestClient
 
 import app.services.data_providers.live_http_provider as live_http_provider
@@ -37,11 +39,29 @@ class FakeApexResponse:
 
 def _live_candles(count: int = 50) -> list[dict[str, float | str]]:
     candles = []
+    start = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - timedelta(hours=count - 1)
     for index in range(count):
         close = 1.1 + (index * 0.0001)
         candles.append(
             {
-                "timestamp": f"2026-01-01T{index % 24:02d}:00:00Z",
+                "timestamp": (start + timedelta(hours=index)).isoformat(),
+                "open": close - 0.0002,
+                "high": close + 0.0005,
+                "low": close - 0.0005,
+                "close": close,
+            }
+        )
+    return candles
+
+
+def _stale_candles(count: int = 50) -> list[dict[str, float | str]]:
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    candles = []
+    for index in range(count):
+        close = 1.1 + (index * 0.0001)
+        candles.append(
+            {
+                "timestamp": (start + timedelta(hours=index)).isoformat(),
                 "open": close - 0.0002,
                 "high": close + 0.0005,
                 "low": close - 0.0005,
@@ -203,7 +223,7 @@ def test_live_provider_normalizes_supported_response_shape_a(monkeypatch) -> Non
     candles = provider.get_candles("EURUSD", "1h", 50)
 
     assert len(candles) == 50
-    assert candles[0]["timestamp"].startswith("2026-01-01T")
+    assert "T" in candles[0]["timestamp"]
     assert isinstance(candles[0]["close"], float)
 
 
@@ -559,6 +579,33 @@ def test_signals_timeout_on_one_pair_does_not_fail_endpoint(monkeypatch) -> None
     assert by_pair["XAUUSD"]["status"] == "DATA_UNAVAILABLE"
     assert by_pair["XAUUSD"]["signal_strength"] == "NO_DATA"
     assert by_pair["XAUUSD"]["confidence"] == 0
+
+
+def test_stale_apex_candles_return_data_stale_not_actionable(monkeypatch) -> None:
+    ApexHttpMarketDataProvider.clear_cache()
+
+    def fake_get(url, params=None, timeout=None):
+        if url.endswith("/pairs"):
+            return FakeApexResponse(_apex_pairs())
+        if "/candles/EURUSD" in url:
+            return FakeApexResponse({"candles": _stale_candles(250), "available": True})
+        return FakeApexResponse({})
+
+    monkeypatch.setattr(settings, "market_data_mode", "apex_http")
+    monkeypatch.setattr(settings, "apex_data_base_url", "http://apex.test")
+    monkeypatch.setattr(apex_http_provider.requests, "get", fake_get)
+
+    response = client.get("/api/v1/signals?timeframe=1h&pair=EURUSD")
+    payload = response.json()
+    signal = payload["signals"][0]
+
+    assert response.status_code == 200
+    assert signal["signal_id"] == "EURUSD-1h-DATA_STALE"
+    assert signal["data_available"] is False
+    assert signal["stale_analysis"] is True
+    assert signal["publish_eligible"] is False
+    assert signal["qa_status"] == "FAIL"
+    assert signal["final_decision"]["final_verdict"] == "NO_TRADE"
 
 
 def test_scanner_skips_apex_data_unavailable_items(monkeypatch) -> None:

@@ -27,6 +27,8 @@ def build_final_trade_decision(
     reconciliation = str(primary_signal.get("price_reconciliation_status") or "").upper()
     broker_tick = bool(primary_signal.get("broker_tick"))
     publish_eligible = bool(primary_signal.get("publish_eligible", False))
+    data_available = bool(primary_signal.get("data_available", True))
+    stale_analysis = bool(primary_signal.get("stale_analysis", False))
     late = bool(primary_signal.get("late_entry_warning", False))
     severe = bool(primary_signal.get("severe_conflict", False))
     plan_valid = all(_level(primary_signal, key) for key in ("entry", "stop_loss", "take_profit_1"))
@@ -77,7 +79,9 @@ def build_final_trade_decision(
     if broker_tick:
         confirmations.append("Broker live quote is available.")
 
-    if direction not in {"BUY", "SELL"} or not plan_valid:
+    if not data_available or stale_analysis:
+        blocking.append("Signal analysis data is stale or unavailable.")
+    if direction not in {"BUY", "SELL"} or not plan_valid or not data_available or stale_analysis:
         verdict = "NO_TRADE"
     elif not broker_tick or price_source != "BROKER_LIVE" or quote_status != "BROKER_LIVE" or not quote_fresh or spread not in {"", "NORMAL", "ACCEPTABLE"} or reconciliation not in {"", "PASS"}:
         verdict = "BROKER_BLOCKED"
@@ -146,6 +150,7 @@ def canonical_trade_signal(signal: dict[str, Any] | None) -> dict[str, Any]:
         "late_entry_warning": bool(raw.get("late_entry_warning", False)),
         "conflict_count": int(raw.get("conflict_count", 0) or 0),
         "data_available": bool(raw.get("data_available", True)),
+        "stale_analysis": bool(raw.get("stale_analysis", False)),
     }
 
 

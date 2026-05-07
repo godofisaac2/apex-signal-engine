@@ -22,6 +22,9 @@ class SignalResponse(BaseModel):
     take_profit_1: Optional[float]
     take_profit_2: Optional[float]
     risk_reward: Optional[str]
+    risk_reward_tp1: Optional[str] = None
+    risk_reward_tp2: Optional[str] = None
+    risk_reward_target: Optional[str] = None
     reason: Optional[List[str]] = None
     reasons: List[str]
     invalidation: str
@@ -62,6 +65,15 @@ class SignalResponse(BaseModel):
     quote_status: Optional[str] = None
     quote_reason: Optional[str] = None
     quote_error_type: Optional[str] = None
+    generated_at: Optional[str] = None
+    candle_timestamp: Optional[str] = None
+    latest_candle_timestamp: Optional[str] = None
+    candle_age_seconds: Optional[float] = None
+    freshness_threshold_seconds: Optional[int] = None
+    candle_fresh: Optional[bool] = None
+    stale_analysis: Optional[bool] = None
+    analysis_fresh: Optional[bool] = None
+    data_status: Optional[str] = None
     final_decision: Optional[Dict[str, Any]] = None
 
 
