@@ -37,9 +37,9 @@ _TIMEFRAME_DELTAS = {
 _FRESHNESS_THRESHOLDS = {
     "5m": timedelta(minutes=20),
     "15m": timedelta(minutes=45),
-    "1h": timedelta(hours=3),
-    "4h": timedelta(hours=10),
-    "1d": timedelta(hours=36),
+    "1h": timedelta(hours=26),
+    "4h": timedelta(hours=52),
+    "1d": timedelta(hours=72),
 }
 
 
