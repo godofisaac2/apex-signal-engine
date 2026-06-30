@@ -1,7 +1,29 @@
-fastapi
-uvicorn
-pandas
-numpy
-pydantic
-python-dotenv
-pytest
+# ApexIntel — apex-signal-engine
+# Install: python3 -m pip install -r requirements.txt
+
+# Web framework
+fastapi>=0.110.0
+uvicorn[standard]>=0.27.0
+
+# Data validation / serialisation
+pydantic>=2.6.0
+pydantic-settings>=2.0.0
+
+# Data & numerical
+pandas>=2.1.0
+numpy>=1.26.0
+
+# HTTP clients
+requests>=2.31.0
+httpx>=0.26.0
+aiohttp>=3.9.0
+
+# Environment
+python-dotenv>=1.0.0
+
+# WebSockets (for live provider)
+websockets>=12.0
+
+# Testing
+pytest>=8.0.0
+pytest-asyncio>=0.23.0
